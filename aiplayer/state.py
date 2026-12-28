@@ -48,6 +48,9 @@ class Member:
     zone: int = 0
     leader: bool = False
     hpp: int = 100
+    level: int = 0                      # 0: in another zone, or anonymous
+    synced_to: bool = False             # everyone's level is limited to theirs
+    pos: tuple | None = None            # on the map, if in the same zone: asked for with 0x0D2
 
 
 @dataclass
@@ -77,6 +80,7 @@ class State:
     zone_time: float = 0.0
     entities: dict = field(default_factory=dict)
     party: dict = field(default_factory=dict)
+    in_party: bool = False              # also true for a party of one
     items: dict = field(default_factory=dict)  # inventory slot -> item id
     spells: set = field(default_factory=set)
     spells_known: bool = False          # the server has sent the list
@@ -112,6 +116,8 @@ class State:
         self.zone, self.zone_time = u32(d, 0x30), time.monotonic()
         self.in_mog_house = u32(d, 0x80) == 1
         self.entities.clear()
+        for m in self.party.values():
+            m.pos = None
         self.event = (self.id, self.index, u16(d, 0x62), u16(d, 0x64)) if u16(d, 0x62) or u16(d, 0x64) else None
         self.note("zoned")
 
@@ -206,6 +212,7 @@ class State:
                 self._job(d[0x20], d[0x21])
         elif key in self.party:
             self.party[key].hpp = hpp
+            self.party[key].level = d[0x21] or self.party[key].level
 
     def _x0dd(self, d):
         key = u32(d, 4)
@@ -213,7 +220,14 @@ class State:
             return
         if key == self.id:
             self.hp, self.mp, self.tp, self.hpp = u32(d, 8), u32(d, 0x0C), u32(d, 0x10), d[0x1D]
-        self.party[key] = Member(key, u16(d, 0x18), text(d, 0x28, 0x38), u16(d, 0x20), bool(u32(d, 0x14) & 4), d[0x1D])
+        before = self.party.get(key)
+        self.party[key] = Member(key, u16(d, 0x18), text(d, 0x28, 0x38), u16(d, 0x20), bool(u32(d, 0x14) & 4), d[0x1D], d[0x23], bool(u32(d, 0x14) & 0x100), before.pos if before else None)
+
+    def _x0a0(self, d):
+        """Where someone in the party is, as on the map in the game."""
+        m = self.party.get(u32(d, 4))
+        if m and u16(d, 8) == self.zone:
+            m.pos = struct.unpack_from("<3f", d, 0x0C)
 
     def _x0c8(self, d):
         """The full party list: forget anyone who isn't on it."""
@@ -221,6 +235,7 @@ class State:
         for at in range(8, len(d) - 11, 12):
             if u32(d, at):
                 listed[u32(d, at)] = (u16(d, at + 4), bool(d[at + 6] & 4), u16(d, at + 8))
+        self.in_party = bool(listed)
         self.party = {k: m for k, m in self.party.items() if k in listed}
         for key, (index, leader, zone) in listed.items():
             m = self.party.setdefault(key, Member(key))

@@ -288,7 +288,7 @@ class Shopping:
     def _raise_need(self, now):
         """Tells the party when it needs something, unless a question is open already."""
         crew = self.crew
-        if not self.team or crew.trip or crew.moogle or self._job_due() or len(self.me.party) < 2 or now < self.next_check:
+        if not self.team or crew.company or crew.trip or crew.moogle or self._job_due() or len(self.me.party) < 2 or now < self.next_check:
             return
         self.next_check = now + random.uniform(15, 25)
         if len(self._team()) < sum(1 for p in self.team if p.free):

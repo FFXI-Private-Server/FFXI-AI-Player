@@ -79,6 +79,8 @@ class Crew:
         self.wins, self.waiting_since = 0, None
         self.next_trip = self.next_saving = self.next_chat = self.next_reaction = 0.0
         self.offered = {}               # people who were offered help -> when
+        self.asking = {}                # people who were asked to join and haven't answered -> when
+        self.guests = {}                # people in the party, or about to be: name -> see guests.py
         for p in players:
             p.crew = self
 
@@ -89,10 +91,15 @@ class Crew:
             return None
         p = next((p for p in self.players if p.name == self.errand.asker), None)
         # Between two zones it isn't "free" for a moment, but still on its way
-        if not p or not p.online or p.helping or p is self.leader or time.monotonic() - self.errand.asked > ERRAND_TIME:
+        if not p or not p.online or p.busy or p is self.leader or time.monotonic() - self.errand.asked > ERRAND_TIME:
             self.errand = None
             return None
         return p
+
+    @property
+    def company(self):
+        """Whether a person is in the party. They decide then, so there is nothing to vote on."""
+        return any(g["joined"] for g in self.guests.values())
 
     @property
     def turn(self):
@@ -119,7 +126,7 @@ class Partying:
     crew = None
     helping = None                      # {"name", "since", "joined", "alone"}: the person it plays with
     seeking = False
-    unpartied_since = apart_since = None
+    unpartied_since = apart_since = lone_since = None
     everyone = ()                       # all AI players, of every group
     leave_at = report = offer = far_since = None
 
@@ -128,14 +135,24 @@ class Partying:
         return bool(self.me and self.net and not self.net.closed)
 
     @property
+    def benched(self):
+        """It made room for a person."""
+        return self.name in [g["out"] for g in self.crew.guests.values()]
+
+    @property
+    def busy(self):
+        """Not playing with its group now."""
+        return bool(self.helping or self.benched)
+
+    @property
     def free(self):
-        """Online and not off helping a person."""
-        return bool(self.online and self.net.entered and not self.helping)
+        """Online, not off helping a person and not making room for one."""
+        return bool(self.online and self.net.entered and not self.busy)
 
     @property
     def team(self):
-        """The AI players it plays with, or nobody while it helps a person."""
-        return self.crew.players if len(self.crew.players) > 1 and not self.helping else []
+        """The AI players it plays with, or nobody while it helps a person or makes room for one."""
+        return self.crew.players if len(self.crew.players) > 1 and not self.busy else []
 
     @property
     def leader(self):
@@ -157,6 +174,7 @@ class Partying:
         if self.me.party_others:
             self._say_to_party(now, f"{name} needs a party, so I'm leaving to help them. Carry on without me, I'll be back.", (name,), urgency=0)
             self.leave_at = now + 6
+        self.crew.asking.pop(name, None)        # they have company now
         self.helping = {"name": name, "since": now, "joined": False, "alone": None}
         self._remember(f"went to help {name}")
         self._tell(now, name, "I'm free to join you now. Send me a party invite.", ("invite",))
@@ -208,6 +226,15 @@ class Partying:
                 self.apart_since = None
         else:
             self.apart_since = None
+        if me.in_party and not me.party_others:
+            # The server keeps a party going with one member left: it must not stay behind as the leader of nobody
+            self.lone_since = self.lone_since or now
+            if now - self.lone_since > 8:
+                log.info("leaving a party with nobody else in it")
+                self.send(0x06F, bytes(4))
+                self.lone_since = None
+        else:
+            self.lone_since = None
         self.unpartied_since = None if me.party_others else self.unpartied_since or now
         seeking = bool(self.unpartied_since and now - self.unpartied_since > 20)
         if seeking != self.seeking:
@@ -225,7 +252,7 @@ class Partying:
     def _offer_help(self, now, name, text):
         """Someone nearby is looking for a party: one suitable AI player offers to join."""
         crew = self.crew
-        if now - crew.offered.get(name, -999) < 300:
+        if now - crew.offered.get(name, -999) < 300 or name in crew.guests or name in crew.asking:
             return
         free = [p for p in crew.players if p.free]
         if not free:
@@ -285,17 +312,18 @@ class Partying:
                 crew.warned = slug
                 return f"I don't think {zone} is a good idea: {' and '.join(against)}. Tell me again if you're sure, and we'll go.", (zone,)
         what = option["what"] if option else self._what_to_do(kind, slug)
+        title = f"{owner}, the server owner," if self._is_owner(owner) else owner
         if crew.told and crew.told[0] == what and now - crew.told[1] < 60:
             return f"Yes, {leader.name} already has us on it: we {what} now.", (leader.name,)
         crew.told = (what, now)
         for p in crew.players:
             p.asked_to_vote = None
-        trip = self.new_question(now, f"{owner}, the server owner, told us to {what}")
+        trip = self.new_question(now, f"{title} told us to {what}")
         trip.idea, trip.zone, trip.person, trip.what, trip.votes, trip.option = kind, slug, owner, what, {}, option
         crew.trip = None
         self._carry_out(now, trip)
-        log.info("the owner's order: %s", what)
-        self._say_to_party(now, f"{owner}, the server owner, told us to {what}. {leader.name} leads the way.", (owner,), urgency=0)
+        log.info("%s's order: %s", owner, what)
+        self._say_to_party(now, f"{title} told us to {what}. {leader.name} leads the way.", (owner,), urgency=0)
         if leader is self:
             return f"Yes, I'm the leader and I'm on it: we {what} now.", ("leader",)
         return f"Yes! I told {leader.name}, our leader, and we {what} now.", (leader.name,)

@@ -129,7 +129,7 @@ class Goals:
     def _decide_next(self, now):
         """The leader's job: when nothing is agreed, put the choice to the party."""
         crew = self.crew
-        if crew.activity and now < crew.activity["until"]:
+        if crew.company or crew.activity and now < crew.activity["until"]:
             return
         if crew.trip or crew.errand or now < crew.next_decision or (crew.order and crew.order["until"] > now) or len(self._team()) < 2:
             return

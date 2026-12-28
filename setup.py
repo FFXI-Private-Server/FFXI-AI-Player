@@ -89,8 +89,10 @@ def main():
     # A login that can only look up which zone a character is in
     password = old_config.get("db_password") or secrets.token_urlsafe(18)
     c.execute("CREATE OR REPLACE USER 'aiplayer'@'127.0.0.1' IDENTIFIED BY %s", (password,))
-    c.execute(f"GRANT SELECT (charname, accid, pos_zone, pos_prevzone) ON {DB}.chars TO 'aiplayer'@'127.0.0.1'")
-    text = text.replace("[[groups]]", f'db_user = "aiplayer"              # can only read names, zones and account numbers\ndb_password = {json.dumps(password)}\n\n[[groups]]', 1)
+    # Names and zones, and what it takes to see who is looking for a party and with which job
+    for columns, table in (("charid, charname, accid, pos_zone, pos_prevzone, settings", "chars"), ("charid", "accounts_sessions"), ("charid", "accounts_parties"), ("charid, mjob", "char_stats")):
+        c.execute(f"GRANT SELECT ({columns}) ON {DB}.{table} TO 'aiplayer'@'127.0.0.1'")
+    text = text.replace("[[groups]]", f'db_user = "aiplayer"              # can only read names, zones, jobs, account numbers and the looking-for-party flag\ndb_password = {json.dumps(password)}\n\n[[groups]]', 1)
     part = config.with_suffix(".new")
     part.unlink(missing_ok=True)
     with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:

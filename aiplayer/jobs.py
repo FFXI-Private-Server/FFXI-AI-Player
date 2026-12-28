@@ -74,6 +74,7 @@ def turn_of(levels, goal):
 class Jobs:
     """The part of Player that knows its jobs and changes them."""
 
+    told_by = None                      # the person in the party who did, if it wasn't the owner
     told_job = None                     # what the server owner told it to be
     job_place = None                    # where it is going to change: {"zone", "tag", "pos"}
     job_tries, job_later = 0, 0.0
@@ -87,6 +88,8 @@ class Jobs:
             return self.helping.get("job") or me.job
         if self.told_job and me.jobs.get(self.told_job, 1) < self.c["goal_level"]:
             return self.told_job
+        if self.team and self.crew.company:
+            return me.job               # no new round while a person is with them
         turn = self.crew.turn[0] if self.team else None
         return me.job if turn is None or not self.c.get("job") else next_job(self.c["job"], turn)
 
@@ -124,6 +127,8 @@ class Jobs:
         """The leader's job: takes the party home when it is time for new jobs. True while busy with that."""
         crew = self.crew
         due = [p for p in self._team() if p._job_due()]
+        if crew.company and not crew.moogle:
+            return False
         if not crew.moogle:
             if len(due) < 2 and self not in due:
                 return False            # one alone does it by itself
@@ -236,10 +241,11 @@ class Jobs:
         self.talking_to[sender] = now
         me, boss = self.me, self._is_owner(sender)
         with_them = self._with(sender)
+        guest = bool(self._guest(sender))
         if not pick:
             words, parts = self._jobs_list()
             self.jobs_offered = self.jobs_offered | {sender: now}
-            then = " Which one do you want?" if with_them else f" I'm on {self.job_name()} now. Ask me to join you if you need one of them."
+            then = " Which one do you want?" if with_them or guest else f" I'm on {self.job_name()} now. Ask me to join you if you need one of them."
             log.info("told %s about its jobs", sender)
             return self._tell(now, sender, f"{words}.{then}", parts, channel)
         name = NAMES[pick].replace("-", " ")
@@ -258,8 +264,8 @@ class Jobs:
             where = self.world.title(self.job_place["zone"])
             log.info("%s wants it to be a %s", sender, name)
             return self._tell(now, sender, f"OK, I'll change to {name}, level {level}, in {where}{f', {far} zones away' if far > 1 else ''}. I'll come right back to you.", (name, str(level), where), channel)
-        if boss and self.team:
-            self.told_job, self.job_later = pick, 0.0
+        if (boss or guest) and self.team:
+            self.told_job, self.told_by, self.job_later = pick, sender if guest else None, 0.0
             return self._tell(now, sender, f"Yes, I'll change to {name}, level {level}, and come back to the party.", (name, str(level)), channel)
         if now - self.jobs_offered.get(sender, -999) < OFFER_LASTS or re.search(r"\b(join|party|with me|help|come)\b", " ".join(t[3] for t in list(self.talk)[-1:]), re.I):
             self._help(now, sender)

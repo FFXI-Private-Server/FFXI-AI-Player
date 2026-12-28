@@ -1,0 +1,324 @@
+"""People who join an AI party.
+
+Someone with the looking-for-party flag up gets asked once, by the leader of the nearest party. If they
+say yes, the AI player with the same job makes room and plays alone until they leave again. While a
+person is in the party there are no votes: what they say is done.
+"""
+import logging
+import re
+import struct
+import threading
+import time
+
+from .nav import distance
+from .net import LEVEL_SYNC
+
+log = logging.getLogger("guests")
+TELL, PARTY = 3, 4
+PARTY_SIZE = 6
+FAR = (99, 999)
+LOOK_EVERY = 10
+ASK_AGAIN = 30 * 60             # only if the flag was down in between
+ANSWER_TIME = 10 * 60
+JOIN_TIME = 5 * 60
+INVITE_EVERY = 25
+ORDER_LASTS = 6 * 3600
+SYNC_FROM = 10                  # the server doesn't sync to anyone lower
+# Jobs none of the AI players start with: whose place they take. Tanks for the warrior, and so on
+STANDS_IN = {7: 1, 13: 1, 8: 2, 9: 2, 12: 2, 14: 2, 18: 2, 19: 2, 10: 5, 11: 6, 17: 6, 15: 3, 20: 3, 16: 4}
+YES = re.compile(r"^\W*(oh |hell |ok |well )?(yes|yeah|yea|yep|yup|ya|ye|y|sure|ok|okay|k|kk|(please|pls|plz)\W*$|(inv|invite)(?! \w*(the|others?|your|my|every\w+)\b)|absolutely|definitely|of course|why not|sounds (good|great|fun)|let'?s (go|do it)|count me in|i'?m in|i'?d (love|like) to|gladly)\b", re.I)
+NO = re.compile(r"^\W*(no(?! (prob|worries|doubt))|nah|nope|n|not|later|maybe later|i'?m (good|fine|ok)|busy)\b|\b(no thanks|not now|don'?t want|rather not|no thank you)\b", re.I)
+
+
+def said_yes(text):
+    """True, False, or None if it is neither."""
+    if NO.search(text):
+        return False
+    if "?" in text and not re.search(r"\b(inv|invite)\b", text, re.I):
+        return None                     # they want to know something first
+    return True if YES.search(text) else None
+
+
+def makes_room(job, team, leader=None):
+    """Which of these [(name, job)] leaves for a person with this job: the same job, or the nearest thing to it. None if nobody has to."""
+    same = next((name for name, theirs in team if theirs == job), None)
+    if same or len(team) < PARTY_SIZE:
+        return same
+    alike = next((name for name, theirs in team if theirs == STANDS_IN.get(job)), None)
+    return alike or next((name for name, _ in reversed(team) if name != leader), None)
+
+
+class Seekers:
+    """Who has the looking-for-party flag up. One look for all AI players together."""
+
+    def __init__(self, whereabouts):
+        self.whereabouts, self.lock = whereabouts, threading.Lock()
+        self.looked, self.found = -999.0, {}
+        self.asked, self.down = {}, set()       # name -> when; whose flag has been down since
+
+    def look(self, now, ai_names):
+        """{name: {"id", "job", "zone"}} of people without a party."""
+        with self.lock:
+            if now - self.looked > LOOK_EVERY:
+                self.looked = now
+                found = self.whereabouts.seekers()
+                if found is not None:
+                    self.found = {n: s for n, s in found.items() if n not in ai_names}
+                    self.down |= set(self.asked) - set(self.found)
+            return dict(self.found)
+
+    def may_ask(self, name, now):
+        """Marks them as asked. False if they have been asked already."""
+        with self.lock:
+            if name in self.asked and (name not in self.down or now - self.asked[name] < ASK_AGAIN):
+                return False
+            self.asked[name] = now
+            self.down.discard(name)
+            return True
+
+
+def sync_target(people, levels):
+    """Which of these people [(name, level)] the party should sync to: the lowest, if some AI player's level is higher. None if there is nothing to do."""
+    known = [(level, name) for name, level in people if level]
+    if not known or min(known)[0] >= max(levels, default=0):
+        return None
+    return min(known)[1]
+
+
+class Guests:
+    """The part of Player that asks people to join, and makes room for them."""
+
+    next_look = next_sync = 0.0
+    asking_for = None                   # (name, the party's levels): whom it should ask to join
+    sync_told = None                    # who has heard about level sync
+
+    def _guest(self, name):
+        """The person's entry, if they are in this player's party."""
+        g = self.crew.guests.get(name) if self.team else None
+        return g if g and g["joined"] else None
+
+    # ---- the leader ----
+
+    def _host(self, now):
+        """Each tick, for the leader: looks for people, invites who said yes, notices who left."""
+        crew = self.crew
+        if not self.team or self.leader is not self:
+            return
+        for name, g in list(crew.guests.items()):
+            here = g["id"] in self.me.party
+            if g["joined"]:
+                g["gone"] = None if here else g["gone"] or now
+                if g["gone"] and now - g["gone"] > 15:
+                    self._guest_left(now, name)
+            elif here:
+                self._guest_joined(now, name, g)
+            elif now - g["since"] > JOIN_TIME:
+                log.info("%s didn't join", name)
+                self._tell(now, name, "I guess something came up, so we're carrying on. Send me a tell if you still want to join.", ("tell",))
+                del crew.guests[name]
+            elif now > g["invite_at"] and len(self.me.party) < PARTY_SIZE and not self.me.event and not self._still_here(g["out"]):
+                g["invite_at"] = now + INVITE_EVERY
+                log.info("inviting %s", name)
+                self.send(0x06E, struct.pack("<IHBB", g["id"], 0, 0, 0))
+        crew.asking = {n: t for n, t in crew.asking.items() if now - t < ANSWER_TIME}
+        if now > self.next_look:
+            self.next_look = now + LOOK_EVERY
+            self._look_for_people(now)
+
+    def _still_here(self, name):
+        return any(p.name == name and p.me.id in self.me.party for p in self.crew.players if p.me)
+
+    def _look_for_people(self, now):
+        crew, seekers = self.crew, self.c["seekers"]
+        if crew.asking or any(not g["joined"] for g in crew.guests.values()) or crew.moogle or len(self.me.party) < 2:
+            return                      # one at a time
+        for name, who in seekers.look(now, self.c["ai_names"]).items():
+            if name in crew.guests or any(p.helping and p.helping["name"] == name for p in self.everyone):
+                continue
+            mine = self._steps_to(who["zone"])
+            if mine is None:
+                continue
+            others = [p._how_near(who) for p in self.everyone if p.crew is not crew and p.free and len(p.crew.players) > 1 and p.me.party_others]
+            nearest = min(self._team(), key=lambda p: p._how_near(who))
+            if min(others, default=FAR) < nearest._how_near(who) or not seekers.may_ask(name, now):
+                continue
+            crew.asking[name] = now
+            crew.offered[name] = now
+            levels = [p.me.level for p in self._team()]
+            span = f"level {min(levels)}" + (f" to {max(levels)}" if max(levels) > min(levels) else "")
+            log.info("%s asks %s to join", nearest.name, name)
+            nearest.asking_for = (name, span)
+            return
+
+    def _ask_to_join(self, now):
+        """The one who is nearest to them does the asking."""
+        if self.asking_for:
+            (name, span), self.asking_for = self.asking_for, None
+            here = self._where()
+            self._tell(now, name, f"I saw you're looking for a party. We're a party of AI players, {span}, at {here}. Do you want to join us?", (span, here, "join"))
+
+    def _how_near(self, who):
+        """(zones away, yalms away) for comparing. Yalms count only when it sees them."""
+        steps = self._steps_to(who["zone"])
+        e = self.me.entities.get(who["id"])
+        return FAR if steps is None else (steps, distance(e.pos, self.me.pos) if e else 999)
+
+    def _steps_to(self, zone):
+        return None if zone not in self.world.slugs or self._too_far(zone) else self.c["atlas"].apart(self.me.zone, zone)
+
+    # ---- level sync ----
+
+    def _sync_levels(self, now):
+        """With a person in the party, everyone plays at their level. Only the party's leader can set that."""
+        me = self.me
+        people = [m for m in me.party_others if m.name and m.name not in self.c["ai_names"]]
+        if not people:
+            self.sync_told = None
+            return
+        if now < self.next_sync or me.event or me.dead or any(m.synced_to for m in me.party.values()):
+            return
+        self.next_sync = now + 20
+        names = {m.id: m.name for m in people if not m.zone or m.zone == me.zone}
+        # The levels of the AI players without a sync, and only those who are here
+        team = [p for p in self.everyone if p.me and p.me.id in me.party and p.me.zone == me.zone]
+        who = sync_target([(names[m.id], m.level) for m in people if m.id in names], [p.me.jobs.get(p.me.job, p.me.level) for p in team])
+        if not who:
+            return
+        level = next(m.level for m in people if m.name == who)
+        leads = me.id in me.party and me.party[me.id].leader
+        first, self.sync_told = self.sync_told != who, who
+        if level < SYNC_FROM:
+            if leads and first:
+                self._say_to_party(now, f"{who} is level {level}, and level sync only works from level {SYNC_FROM}. We'll fight things that suit {who} until then.", (who, str(SYNC_FROM)), urgency=1)
+        elif leads:
+            log.info("level sync to %s, level %d", who, level)
+            self.send(0x077, who.encode()[:15].ljust(16, b"\0") + bytes([0, LEVEL_SYNC, 0, 0]))
+            if first:
+                self._say_to_party(now, f"I'm setting the level sync to {who}, so we all play at level {level}.", (who, str(level)), urgency=1)
+        elif first and not any(p.sync_told == who for p in team if p is not self) and not any(p.me.party[p.me.id].leader for p in team if p.me.id in p.me.party):
+            self._say_to_party(now, f"You lead this party, so only you can set the level sync. Set it to {who} and we'll all play at level {level}.", ("level sync", str(level)), urgency=1)
+
+    # ---- alone ----
+
+    def _solo_ground(self):
+        """Where it can hunt by itself while a person has its place: monsters a few levels below it, close to home."""
+        level = self.me.level
+        if self.nav_zone and self.world.monsters(self.nav_zone) and self.world.calm(self.nav_zone, level - 1):
+            return self.nav_zone
+        return next((slug for top, slug in self.c["hunting"] if level - 3 <= top), self.c["hunting"][0][1])
+
+    # ---- the answer ----
+
+    def _answered(self, now, sender, text, channel):
+        """Is this their answer to being asked? True if that has been dealt with."""
+        if self.helping or sender not in self.crew.asking or now - self.crew.asking[sender] > ANSWER_TIME:
+            return False
+        yes = said_yes(text)
+        if yes is None:
+            return False
+        if yes:
+            self._welcome(now, sender, channel)
+        else:
+            del self.crew.asking[sender]
+            log.info("%s doesn't want to join", sender)
+            self._tell(now, sender, "No problem, have fun! Send me a tell if you change your mind.", (), channel)
+        return True
+
+    def _welcome(self, now, name, channel=TELL):
+        """They want to join: whoever has the same job makes room."""
+        crew, leader = self.crew, self.leader
+        crew.asking.pop(name, None)
+        who = self.c["whereabouts"].person(name)
+        if not who:
+            return self._tell(now, name, "Something went wrong and I can't invite you. Ask me to join your party instead.", None, channel)
+        here = self._where()
+        if self._steps_to(who["zone"]) is None:
+            return self._tell(now, name, f"You're too far away now. We're in {here}: come closer and tell me again.", (here, "far"), channel)
+        team = [p for p in crew.players if p.free]
+        out = makes_room(who["job"], [(p.name, p.me.job) for p in team], leader.name)
+        leaving = next((p for p in team if p.name == out), None)
+        log.info("%s joins, %s", name, f"{out} makes room" if out else "there is room")
+        if leaving:
+            crew.goal = None if crew.goal and crew.goal[0] == out else crew.goal
+            leaving._say_to_party(now, f"{name} is joining as {self._job_words(who['job'])}, so I'm making room. Have fun, I'll be back later!", (name,), urgency=0)
+            leaving.leave_at = now + 6
+            leaving.solo = leaving.asked_to_vote = None
+            leaving.path, leaving.following = [], None
+        crew.guests[name] = {"id": who["id"], "job": who["job"], "out": out, "since": now, "invite_at": now + (7 if out else 1), "joined": False, "gone": None}
+        room = f"{out} makes room for you. " if out else ""
+        self._tell(now, name, f"Great! {room}You'll get a party invite in a moment. We're at {here}.", tuple(filter(None, (out, "invite", here))), channel)
+
+    def _job_words(self, job):
+        from .jobs import NAMES
+        return NAMES[job].replace("-", " ") if 0 < job < len(NAMES) else "a new member"
+
+    def _guest_joined(self, now, name, g):
+        crew = self.crew
+        g["joined"], g["gone"] = True, None
+        # From here on they say what happens
+        crew.trip = crew.errand = crew.activity = crew.goal = crew.order = crew.moogle = None
+        crew.waiting_since = None
+        for p in crew.players:
+            p.asked_to_vote = None
+        log.info("%s joined the party", name)
+        self._remember(f"{name} joined the party")
+        here = self._where()
+        self._say_to_party(now, f"Welcome {name}! We're at {here}. You're in charge: tell us where to go or what to do. We'll wait here for you.", (name, here), urgency=0)
+
+    def _guest_left(self, now, name):
+        crew = self.crew
+        g = crew.guests.pop(name)
+        log.info("%s left the party%s", name, f", {g['out']} comes back" if g["out"] else "")
+        self._remember(f"{name} left the party")
+        crew.order = crew.waiting_since = None
+        crew.next_decision = now + 30
+        for p in crew.players:
+            if p.told_by == name:
+                p.told_job = p.told_by = None
+        if g["out"]:
+            self._say_to_party(now, f"{name} left, so {g['out']} can come back now.", (g["out"],), urgency=1)
+
+    def _guests_missing(self):
+        """People in the party who aren't close by."""
+        found = []
+        for name, g in self.crew.guests.items():
+            e = self.me.entities.get(g["id"])
+            if g["joined"] and not (e and distance(e.pos, self.me.pos) < 45):
+                found.append(name)
+        return found
+
+    def _attend(self, dt):
+        """The leader, told to follow a person or to stay: the others stay with the leader. True while that is so."""
+        order = self.crew.order
+        if not self.team or self.leader is not self or not order or order["kind"] not in ("follow", "stay") or time.monotonic() > order["until"]:
+            return False
+        if order["kind"] == "stay":
+            self.path = []
+            return True
+        if self.path:
+            self._walk(dt)
+        if not self.path:
+            self.following = order["who"]
+            self._follow(time.monotonic())
+        return True
+
+    # ---- what they say ----
+
+    def _guest_says(self, now, wants, zone, sender):
+        """Done without a vote. Returns the answer, and the words that must be in it."""
+        crew, leader, g = self.crew, self.leader, self._guest(sender)
+        if wants == "leave":
+            return "I'm staying with my group. If you've had enough of us, just leave the party, no hard feelings!", None
+        if wants in ("follow", "join", "stay"):
+            kind = "stay" if wants == "stay" else "follow"
+            crew.order = {"kind": kind, "zone": None, "who": g["id"], "until": now + ORDER_LASTS}
+            crew.trip = crew.activity = None
+            leader.path, leader.exit = [], None
+            log.info("%s says: %s", sender, kind)
+            return ("OK, we'll wait right here.", None) if kind == "stay" else ("OK, we're following you.", ("following you",))
+        if wants == "level" and leader.nav_zone and self.world.monsters(leader.nav_zone):
+            wants, zone = "hunt", self.world.title(leader.nav_zone)
+        words = self._obey(now, wants, zone, sender)
+        if crew.order:
+            crew.order["until"] = now + (ORDER_LASTS if crew.order["kind"] == "hunt" else 10 * 60)
+        return words

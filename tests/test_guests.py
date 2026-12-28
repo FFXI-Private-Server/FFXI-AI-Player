@@ -1,0 +1,184 @@
+import sys
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from aiplayer.company import BRING
+from aiplayer.player import JOIN_US
+from aiplayer.guests import Guests, Seekers, makes_room, said_yes, sync_target
+from aiplayer.party import Crew, Partying
+
+TEAM = [("AIa", 1), ("AIb", 3), ("AIc", 2), ("AId", 5), ("AIe", 6), ("AIf", 4)]
+
+
+class Answers(unittest.TestCase):
+    def test_yes(self):
+        for text in ("yes", "Yes please!", "sure", "ok", "yeah inv me", "inv", "why not", "sounds good", "ok can you invite me?", "I'd love to"):
+            self.assertIs(said_yes(text), True, text)
+        self.assertIsNot(said_yes("no problem, invite me"), False)
+
+    def test_no(self):
+        for text in ("no", "no thanks", "nah", "not now", "maybe later", "yes but not now", "i'm good"):
+            self.assertIs(said_yes(text), False, text)
+
+    def test_neither(self):
+        for text in ("what level are you?", "who are you", "ok what level are you?", "please leave me alone", "invite the other ai players", "where is the auction house"):
+            self.assertIsNone(said_yes(text), text)
+
+
+class BringTheOthers(unittest.TestCase):
+    def test_asking_for_them(self):
+        for text in ("can you have the other ai in this zone join us?", "bring your friends", "tell the others to come here", "invite the rest", "can your party join us", "get everyone over here", "invite the other ai players in this area", "tell the other group to disband and join us"):
+            self.assertTrue(BRING.search(text), text)
+
+    def test_told_to_leave_and_join(self):
+        self.assertTrue(JOIN_US.search("leave party and join us"))
+        self.assertFalse(JOIN_US.search("can i join your party?"))
+
+    def test_something_else(self):
+        for text in ("come to me", "invite me", "how is your party doing", "can you join my party?", "join us", "where are the others", "go to the other zone", "let's go to the party"):
+            self.assertFalse(BRING.search(text), text)
+
+
+class Room(unittest.TestCase):
+    def test_the_same_job_leaves(self):
+        for name, job in TEAM:
+            self.assertEqual(makes_room(job, TEAM, "AIa"), name)
+
+    def test_the_same_job_leaves_even_if_there_is_room(self):
+        self.assertEqual(makes_room(3, TEAM[:5], "AIa"), "AIb")
+
+    def test_other_jobs(self):
+        self.assertEqual(makes_room(7, TEAM, "AIa"), "AIa")         # paladin for warrior
+        self.assertIsNone(makes_room(7, TEAM[:5], "AIa"))           # there is room
+        self.assertEqual(makes_room(99, TEAM, "AIa"), "AIf")
+
+
+class Sync(unittest.TestCase):
+    def test_to_the_lowest_person(self):
+        self.assertEqual(sync_target([("Bob", 12), ("Eve", 10)], [14, 15]), "Eve")
+        self.assertEqual(sync_target([("Bob", 12)], [11, 13]), "Bob")
+
+    def test_nothing_to_do(self):
+        self.assertIsNone(sync_target([("Bob", 30)], [14, 15]))     # a sync can't raise anyone
+        self.assertIsNone(sync_target([("Bob", 0)], [14, 15]))      # anonymous
+        self.assertIsNone(sync_target([], [14]))
+
+
+class Flags(unittest.TestCase):
+    def setUp(self):
+        self.up = {"Bob": {"id": 50, "job": 3, "zone": 100}, "AIx": {"id": 2, "job": 1, "zone": 100}}
+        self.seekers = Seekers(NS(seekers=lambda: self.up))
+
+    def test_ai_players_are_left_out(self):
+        self.assertEqual(list(self.seekers.look(0, ["AIx"])), ["Bob"])
+
+    def test_asked_once(self):
+        self.seekers.look(0, [])
+        self.assertTrue(self.seekers.may_ask("Bob", 0))
+        for now in (10, 5000, 50000):
+            self.seekers.look(now, [])
+            self.assertFalse(self.seekers.may_ask("Bob", now))
+
+    def test_asked_again_only_after_the_flag_was_down_and_not_soon(self):
+        self.seekers.may_ask("Bob", 0)
+        self.up = {}
+        self.seekers.look(100, [])
+        self.up = {"Bob": {"id": 50, "job": 3, "zone": 100}}
+        self.seekers.look(200, [])
+        self.assertFalse(self.seekers.may_ask("Bob", 200))
+        self.assertTrue(self.seekers.may_ask("Bob", 2000))
+
+    def test_a_failed_look_changes_nothing(self):
+        self.seekers.look(0, [])
+        self.seekers.whereabouts = NS(seekers=lambda: None)
+        self.assertIn("Bob", self.seekers.look(100, []))
+
+
+class P(Partying, Guests):
+    def __init__(self, id, name, job, seekers, whereabouts):
+        self.name, self.sent, self.said, self.told_by = name, [], [], None
+        self.me = NS(id=id, job=job, level=10, zone=100, party={}, party_others=[], event=None, entities={}, pos=(0, 0, 0))
+        self.net = NS(closed=False, entered=True)
+        self.world = NS(slugs={100: "here"})
+        self.c = {"ai_names": [n for n, _ in TEAM], "seekers": seekers, "whereabouts": whereabouts, "atlas": NS(apart=lambda a, b: 0), "goal_level": 25}
+    def send(self, kind, body=b""): self.sent.append(kind)
+    def _tell(self, now, who, words, must=(), channel=3): self.said.append((who, words))
+    def _say_to_party(self, now, words, *a, **k): self.said.append((None, words))
+    def _team(self): return [p for p in self.team if p.free]
+    def _where(self): return "(J-9) Here"
+    def _remember(self, what): pass
+
+
+class Joining(unittest.TestCase):
+    def setUp(self):
+        bob = {"id": 50, "job": 3, "zone": 100}
+        seekers = Seekers(NS(seekers=lambda: {"Bob": bob}))
+        self.players = [P(i + 1, n, j, seekers, NS(person=lambda name: bob)) for i, (n, j) in enumerate(TEAM)]
+        self.crew = Crew(self.players, self.players[0])
+        for p in self.players:
+            p.everyone = self.players
+        self.party([1, 2, 3, 4, 5, 6])
+        self.boss, self.now = self.players[0], time.monotonic()
+
+    def party(self, ids):
+        for p in self.players:
+            p.me.party = {i: NS(id=i, name="Bob" if i == 50 else "", leader=i == 1) for i in ids} if p.me.id in ids else {}
+            p.me.party_others = [m for i, m in p.me.party.items() if i != p.me.id]
+
+    def test_the_whole_way(self):
+        self.players[3].me.entities = {50: NS(pos=(3, 0, 0))}
+        for p in self.players:
+            p._host(self.now)
+        for p in self.players:
+            p._ask_to_join(self.now)
+        self.assertEqual(self.players[3].said[0][0], "Bob")             # whoever is nearest
+        self.assertEqual([who for p in self.players for who, _ in p.said], ["Bob"])      # one player asks, once
+        self.assertTrue(self.boss._answered(self.now, "Bob", "yes please", 3))
+        healer = self.players[1]
+        self.assertTrue(healer.benched and healer.leave_at and not healer.free)
+        self.boss._host(self.now + 8)
+        self.assertNotIn(0x06E, self.boss.sent)                         # the healer is still there
+        self.party([1, 3, 4, 5, 6])
+        self.boss._host(self.now + 9)
+        self.assertIn(0x06E, self.boss.sent)
+        self.party([1, 3, 4, 5, 6, 50])
+        self.boss._host(self.now + 20)
+        self.assertTrue(self.crew.company and healer.benched)
+        self.party([1, 3, 4, 5, 6])
+        self.boss._host(self.now + 100)
+        self.assertTrue(healer.benched)                                 # perhaps just a hiccup
+        self.boss._host(self.now + 120)
+        self.assertTrue(healer.free and not self.crew.company)
+
+    def test_no(self):
+        self.boss._host(self.now)
+        self.boss._ask_to_join(self.now)
+        self.assertTrue(self.boss._answered(self.now, "Bob", "no thanks", 3))
+        self.boss._host(self.now + 60)
+        self.assertEqual(len(self.boss.said), 2)
+        self.assertTrue(all(p.free for p in self.players))
+
+    def test_who_never_joins(self):
+        self.boss._host(self.now)
+        self.boss._answered(self.now, "Bob", "yes", 3)
+        self.boss._host(self.now + 301)
+        self.assertTrue(self.players[1].free)
+
+    def test_never_alone_in_a_party(self):
+        loner = self.players[2]
+        loner.helping = None
+        loner.me.in_party, loner.me.party_others = True, []
+        loner._keep_company(self.now)
+        self.assertNotIn(0x06F, loner.sent)
+        loner._keep_company(self.now + 9)
+        self.assertIn(0x06F, loner.sent)
+
+    def test_only_those_who_were_asked(self):
+        self.assertFalse(self.boss._answered(self.now, "Eve", "yes", 3))
+
+
+if __name__ == "__main__":
+    unittest.main()

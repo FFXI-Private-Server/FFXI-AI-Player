@@ -57,6 +57,11 @@ class Rules(unittest.TestCase):
         self.refused(0x100, bytes([23, 0, 0, 0]))
         self.refused(0x100, bytes(8))
 
+    def test_only_level_sync(self):
+        self.allowed(0x077, b"Bob".ljust(16, b"\0") + bytes([0, 6, 0, 0]))
+        for kind, change in ((0, 0), (0, 4), (1, 2), (5, 1)):           # leader, quartermaster, linkshell, alliance
+            self.refused(0x077, b"Bob".ljust(16, b"\0") + bytes([kind, change, 0, 0]))
+
     def test_chat_is_never_a_command(self):
         for text in (b"!hardcore AIbert", b" !gil", b"/x", b"@x", b""):
             self.refused(0x0B5, b"\0\0" + text + b"\0")

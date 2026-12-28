@@ -19,11 +19,12 @@ from .jobs import OFFER_LASTS, Jobs, asks_jobs, job_pick
 from .nav import distance
 from .net import TRADE_CANCEL, Connection, Lobby
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
-from .company import Company
+from .company import BRING, Company
 from .goals import Goals, activity_order
 from .shopping import Shopping
 from .state import State
 from .town import Town
+from .guests import Guests
 
 log = logging.getLogger("player")
 
@@ -44,8 +45,13 @@ PLANS = ("hunt", "rest in town", "explore")
 CHOICE = {"type": "object", "required": ["do", "say"], "properties": {
     "do": {"type": "string", "enum": list(PLANS)}, "say": {"type": "string"}}}
 
+JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
+FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
-class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
+
+class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
+    chasing, next_map = None, 0.0       # where the one it follows was when it set out
+
     def __init__(self, config, tables, world, brain, shops):
         self.c, self.tables, self.world, self.shops = config, tables, world, shops
         self.talk_turns, self.leaving_since, self.overheard = 0, None, None
@@ -165,6 +171,9 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             return
         self._speak(now)
         self._keep_company(now)
+        self._host(now)
+        self._ask_to_join(now)
+        self._sync_levels(now)
         self._errands(now)
         self._chat(now)
         if now >= self.ready_at and me.in_mog_house:
@@ -284,6 +293,8 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             # Said to the whole party: does what it says, but leaves small talk to the others
             self.overheard = (sender, text)
             self._understand(now, channel, sender, text)
+        elif channel == PARTY and self._guest(sender) and self.leader is self and not any(n.lower() in text.lower() for n in self.c["ai_names"]):
+            self._understand(now, channel, sender, text)
         elif channel in (SAY, SHOUT) and NEEDS_PARTY.search(text):
             self._offer_help(now, sender, text)
 
@@ -300,6 +311,13 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             return
         if about_others(text, self.name, self._names_around(sender)):
             return self._keep_quiet(now, channel, sender)
+        if self._answered(now, sender, text, channel):
+            return
+        if self.helping and self._with(sender) and BRING.search(text):
+            if channel != PARTY or self._speaks_first(text):
+                self.talking_to[sender] = now
+                self._tell(now, sender, *self._bring_others(now, sender), channel)
+            return
         pick = job_pick(text, now - self.jobs_offered.get(sender, -999) < OFFER_LASTS)
         if pick or asks_jobs(text):
             return self._talk_jobs(now, channel, sender, pick)
@@ -308,6 +326,12 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             return self._tell(now, sender, f"I'm at {self._where()}.", (self._where(),), channel)
         before = next((words for _, who, _, words, to in reversed(self.talk) if who == self.name and to == sender), None) if now - self.talking_to.get(sender, -999) < 90 else None
         self.brain.ask(self.answers, ("intent", now, channel, sender, text), *question(text, before), 0, 0)
+
+    def _speaks_first(self, text):
+        """Of several AI players in a person's party, one answers: whoever was named, or the first."""
+        here = sorted(m.name for m in self.me.party.values() if m.name in self.c["ai_names"])
+        named = [n for n in here if n.lower() in text.lower()]
+        return (named or here or [self.name])[0] == self.name
 
     def _understood(self, now, asked, channel, sender, text, answer):
         """Then: do it, or pass it on, or just answer."""
@@ -328,11 +352,15 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             wants = "level" if "back" in text.lower() else "talk"
         if wants == "talk" and NEEDS_PARTY.search(text):
             wants = "join"
+        if wants in ("talk", "leave", "level", "others") and JOIN_US.search(text) and not WHAT_IF.search(text) and not self._guest(sender):
+            wants = "join"
         if wants == "others" and not really_others(text):
             wants = "level" if re.search(r"\bback to\b", text, re.I) else "talk"
         activity = activity_order(text)
         if activity and (self.team or self.helping) and wants != "join" and not WHAT_IF.search(text):
             wants = activity
+        if wants == "talk" and (self._guest(sender) or self.helping and self._with(sender)) and FIGHT_HERE.search(text) and "?" not in text:
+            wants = "level"
         if wants == "others" and self._is_owner(sender):
             wants = "talk"              # nobody else was named: it is about this player
         if wants == "others":
@@ -345,8 +373,12 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
                 wants = "follow"
             if wants not in ("talk", "join"):
                 return self._tell(now, sender, *self._do_as_told(now, wants, zone, sender), channel)
+        if self._guest(sender) and wants not in ("talk", "others"):
+            return self._tell(now, sender, *self._guest_says(now, wants, zone, sender), channel)
         if overheard:
             return
+        if wants == "join" and sender in self.crew.asking and not re.search(r"\bmy (party|group)\b|\bjoin me\b", text, re.I):
+            return self._welcome(now, sender, channel)
         if wants == "join":
             return self._help(now, sender)
         boss = self._is_owner(sender)
@@ -402,10 +434,13 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
     def _what_next(self):
         """The party's plan, so it can say how long it will be doing this."""
         order, level = self.crew.order, self._team_level()
-        if order and order["until"] > time.monotonic():
+        if order and order["until"] > time.monotonic() and not self.crew.company:
             minutes = max(1, round((order["until"] - time.monotonic()) / 60))
             where = f" in {self.world.title(order['zone'])}" if order.get("zone") else ""
             return f"the party decided to {'hunt' if order['kind'] == 'hunt' else 'take a break in town'}{where} for about {minutes} more minutes, then goes back to leveling"
+        if self.crew.company:
+            who = " and ".join(n for n, g in self.crew.guests.items() if g["joined"])
+            return f"{who} joined your party and decides what you all do" + (f"; now you {'follow them' if order['kind'] == 'follow' else 'wait where you are'}" if order and order["kind"] in ("follow", "stay") else "")
         activity = self.crew.activity
         if activity and activity["kind"] != "level":
             minutes = max(1, round((activity["until"] - time.monotonic()) / 60))
@@ -426,7 +461,7 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         if trip and trip.going and trip.stop:
             doing = f"on a shopping trip with the party, heading to {trip.stop['name']}, because {trip.asker} said \"{trip.reason}\""
         facts = [f"level {me.level} {JOBS[me.job] if me.job < len(JOBS) else 'adventurer'}, at {self._where()}",
-                 f"health {me.hpp}%", f"right now: {doing}"]
+                 f"health {me.hpp}%", f"right now: {self._way_to_person() or doing}"]
         if me.exp_next:
             facts.append(f"{me.exp} of {me.exp_next} experience to the next level")
         if others:
@@ -601,8 +636,11 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
                 return
         if self._change_jobs(now) or self._shop(now) or self._do_step(now):
             return
+        if self._attend(dt):
+            return
         if self.team and self.leader is self and (self._gather(now) or (self.crew.trip and self.crew.trip.stop_since and self._lead_trip(now) and not self.path)):
             return
+        self._look_at_map(now)
         if self.path:
             self._walk(dt)
             if self.path:
@@ -625,7 +663,9 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             return
         if self._escort(now) or now < self.busy_until:
             return
-        if now > self.plan_until and not self.team:
+        if self.benched:
+            self.plan = "hunt"          # farms by itself until it is needed again
+        elif now > self.plan_until and not self.team:
             self.plan_until = now + 900
             self.brain.ask(self.answers, ("plan",), self._persona(), [{"role": "user", "content":
                 "(Nobody is talking to you. Choose what to do for the next ten minutes, and one short remark to people nearby, or an empty one.)"}], CHOICE, 2)
@@ -804,7 +844,8 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
                 return False
             here = p.me.zone == me.zone and not p.me.in_mog_house and distance(p.me.pos, me.pos) < (45 if self.path else 25)
             return p.me.id in me.party and here and (self.path or not (p.resting or p.me.hpp < 60)) and not p.me.dead
-        missing = [p.name for p in self.team if p is not self and not p.helping and p is not self.crew.away and not p._waits_for_escort() and not ready(p) and not (p._job_due() and not self.crew.moogle)]
+        missing = [p.name for p in self.team if p is not self and not p.busy and p is not self.crew.away and not p._waits_for_escort() and not ready(p) and not (p._job_due() and not self.crew.moogle)]
+        missing += self._guests_missing()
         going_to_change = self.crew.moogle and self.nav_zone == self.crew.moogle["zone"]    # there, everyone walks to the Mog House alone
         if not missing or (going_to_change and self._job_due()):
             self.crew.waiting_since = None
@@ -838,7 +879,8 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         return True
 
     def _team_level(self):
-        levels = [p.me.level for p in self.team if p.me and p.me.level and not p.helping] or [self.me.level]
+        levels = [p.me.level for p in self.team if p.me and p.me.level and not p.busy] or [self.me.level]
+        levels += [m.level for m in self.me.party_others if m.level and m.name in self.crew.guests]
         return min(levels)
 
     def _hunt(self, now):
@@ -867,7 +909,7 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         near = sorted((distance(e.pos, me.pos), e.id) for e in me.entities.values()
                       if not e.player and e.id in names and e.hpp == 100 and e.claim in (0, *mine)
                       and self.skip.get(e.id, 0) < now and distance(e.pos, me.pos) < 45)
-        farming = self.team and (self.crew.goal or doing == "farm")
+        farming = self.benched or self.team and (self.crew.goal or doing == "farm")
         if farming:
             # Farming: go for what pays best nearby
             worth = self.world.loot(self.nav_zone, self.shops["prices"])
@@ -886,6 +928,8 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             hardest = EVEN_MATCH if me.level <= 6 or me.party_others else EVEN_MATCH - 1
             if self.team and len(me.party) >= 5 and self.crew.wins >= 0:
                 hardest = VERY_TOUGH if self.crew.wins > 8 else TOUGH
+            if self.benched:
+                hardest = EVEN_MATCH - 2        # nobody there to heal it: easy prey only
             easiest = TOO_WEAK if farming or doing in ("nm", "mission") else TOO_WEAK + 1  # easy prey still pays
             if easiest <= rating <= hardest and self.nav.path(me.pos, mob.pos):
                 return self._engage(now, mob, f"level {level}")
@@ -897,6 +941,8 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
     def _hunting_ground(self):
         if self.task:
             return self.task["zone"] or self.nav_zone
+        if self.benched:
+            return self._solo_ground()
         order = self.crew.order if self.team else None
         if order and order["kind"] == "hunt" and order["until"] > time.monotonic():
             return order["zone"]
@@ -992,9 +1038,38 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         if member and member.zone and member.zone != me.zone and member.zone in self.world.slugs:
             self._travel(self.world.slugs[member.zone])
             return True
+        if member and member.pos and distance(member.pos, me.pos) > 6 and now > self.no_way_until:
+            # In this zone but out of sight
+            self.chasing = member.pos
+            if not self._go(member.pos):
+                self._travel(self.nav_zone, member.pos)
         if not member:
             self.following = None
         return bool(member)
+
+    def _look_at_map(self, now):
+        """While it goes to someone in this zone whom it can't see: asks where they are, and turns when they have moved on."""
+        member = self.me.party.get(self.following) if self.following else None
+        if not member or self.following in self.me.entities or (member.zone and member.zone != self.me.zone):
+            self.chasing = None
+            return
+        if now > self.next_map:
+            self.next_map = now + 4
+            self.send(0x0D2, struct.pack("<I", self.me.zone))
+        if self.path and self.chasing and member.pos and distance(member.pos, self.chasing) > 30:
+            self.path, self.chasing = [], None
+
+    def _way_to_person(self):
+        """How far it still has to walk to the person it follows, in words. Empty if it doesn't."""
+        member = self.me.party.get(self.following) if self.following else None
+        if not member or member.name in self.c["ai_names"] or self.following in self.me.entities:
+            return ""
+        if member.zone and member.zone != self.me.zone:
+            return f"you are walking to {member.name}, who is in {self.world.name(member.zone)}, a few minutes away"
+        if not member.pos:
+            return ""
+        yalms = distance(member.pos, self.me.pos)
+        return f"you are walking to {member.name}, about {round(yalms, -1):.0f} yalms away, which takes about {max(1, round(yalms * 1.3 / 5 / 60))} minutes"
 
     def _walk(self, dt, stop=0.0):
         me, left = self.me, self.me.speed * dt

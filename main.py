@@ -13,6 +13,7 @@ from pathlib import Path
 from aiplayer.atlas import Atlas, Whereabouts
 from aiplayer.brain import Brain
 from aiplayer.crypto import Tables
+from aiplayer.guests import Seekers
 from aiplayer.net import LoginError
 from aiplayer.party import Crew
 from aiplayer.player import Player
@@ -69,6 +70,7 @@ def main():
     catalogue = (HERE / "catalogue.json").read_text()
     players = []
     config["atlas"], config["whereabouts"] = Atlas(server), Whereabouts(config.pop("db_user", None), config.pop("db_password", None))
+    config["seekers"] = Seekers(config["whereabouts"])
     world = World(server, None)
     for group in config.pop("groups"):
         # They can walk anywhere, but shop in their own city

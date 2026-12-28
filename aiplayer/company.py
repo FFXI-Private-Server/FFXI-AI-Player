@@ -5,10 +5,13 @@ What net.py forbids stays forbidden: a person can't talk it into giving anything
 """
 import logging
 import random
+import re
 
 from .shopping import Trip
 
 log = logging.getLogger("company")
+OTHERS = r"(the |your |all |all of )*(others?|other (ai\w*|players?|group|party|guys)( players?)?|rest|everyone|everybody|friends|(whole )?(party|group|team|crew))"
+BRING = re.compile(rf"\b(have|get|bring|ask|tell|invite|let|can|could|call)\b.{{0,12}}\b{OTHERS}\b.{{0,30}}\b(join|come|over|here|with us|along|to us)\b|\binvite {OTHERS}\b|\b(bring|get|call) {OTHERS}\W*$", re.I)
 
 
 class Company:
@@ -33,6 +36,26 @@ class Company:
         self.solo, self.path, self.exit = None, [], None
         self.busy_until = self.no_way_until = 0.0
         self.following = None if kind else self._person()
+
+    def _bring_others(self, now, sender):
+        """The person wants the rest of its group along. They come as far as there is room; the invites have to come from that party's leader."""
+        room = 6 - len(self.me.party)
+        coming = [p for p in self.crew.players if p is not self and p.free and p._is_near(sender)][:max(0, room)]
+        if room < 1:
+            return "Our party is full already: six is the most.", ("full",)
+        if not coming:
+            return "The others are too far away or busy with someone else right now.", None
+        for p in coming:
+            p._join_too(now, sender)
+        names = [p.name for p in coming]
+        log.info("brings %s along for %s", ", ".join(names), sender)
+        return f"OK, they're coming: {', '.join(names)}. Send each of them a party invite, they'll accept.", (*names, "invite")
+
+    def _join_too(self, now, name):
+        """Called by the one who is with that person already."""
+        self.helping = {"name": name, "since": now, "joined": False, "alone": None}
+        self.leave_at = now + 3 if self.me.party_others else None
+        self.path, self.exit = [], None
 
     def _do_as_told(self, now, wants, zone, sender):
         """Starts it. Returns the answer, and the words that must be in it."""

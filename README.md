@@ -35,6 +35,12 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - The server owner (`owner` in `config.toml`) is obeyed without a vote: where to hunt, shopping, breaks, and which AI player gets the others' gil.
   A character with the owner's name counts only if it is on `owner_account`. Even the owner gets no gil or items.
 - With a person in charge there is no vote: they go where they're told, fight, wait, shop or take a break until told otherwise (`aiplayer/company.py`). Asked about other jobs, they list what they have, and change to the one the person picks at the nearest Moogle.
+- Someone with the looking-for-party flag up (`/invite` in the game) is asked once, by the nearest AI player, whether they want to join
+  (`aiplayer/guests.py`). If they say yes, the AI player with the same job makes room and farms easy prey alone, near home, until they leave again. While a person is in the
+  party there are no votes: what they say is done. They still get no gil or items.
+- With a person in the party, the leader sets the level sync to them if any AI player's level is higher (from level 10, a server rule). If the person leads, it asks them to set it.
+- Nobody stays behind as the leader of an empty party: whoever is left alone in one leaves it.
+- "Bring the others" or "invite the other AI players" makes the rest of the group come along, as far as the party has room. The person sends the invites.
 - People come first: if someone asks for help or needs a party, an AI player leaves its own party to join them, and goes back afterwards.
   Without a party they turn on the looking-for-party flag and play alone until somebody invites them.
 - Each group is its own party of six at most. They never join alliances or each other's groups.

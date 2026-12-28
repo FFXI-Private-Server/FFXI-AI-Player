@@ -54,7 +54,7 @@ class Atlas:
 
 
 class Whereabouts:
-    """Looks up a character's zone with a database login that can read names and zones, and nothing else."""
+    """Looks up a character's zone with a database login that can only read a few columns: see setup.py."""
 
     def __init__(self, user=None, password=None):
         self.login = (user, password) if user else None
@@ -63,22 +63,40 @@ class Whereabouts:
         row = self._look("IF(pos_zone = 0, pos_prevzone, pos_zone)", name)
         return row and int(row[0])
 
+    def person(self, name):
+        """{"id", "job", "zone"} of someone who is online, or None."""
+        found = self._people("c.charname = %s", (name,))
+        return (found or {}).get(name)
+
+    def seekers(self):
+        """{name: {"id", "job", "zone"}} of everyone online with the looking-for-party flag up and no party. None if that can't be found out."""
+        return self._people("c.settings & 1 AND NOT EXISTS (SELECT 1 FROM accounts_parties p WHERE p.charid = c.charid)")
+
+    def _people(self, which, values=()):
+        rows = self._query("SELECT c.charname, c.charid, s.mjob, IF(c.pos_zone = 0, c.pos_prevzone, c.pos_zone) FROM chars c JOIN accounts_sessions a ON a.charid = c.charid "
+                           f"JOIN char_stats s ON s.charid = c.charid WHERE {which}", values)
+        return None if rows is None else {r[0]: {"id": int(r[1]), "job": int(r[2]), "zone": int(r[3])} for r in rows}
+
     def account(self, name):
         """The account number of a character, 0 if there is no such character, None if that can't be found out."""
         row = self._look("accid", name, missing=(0,))
         return row and int(row[0])
 
     def _look(self, what, name, missing=None):
+        rows = self._query(f"SELECT {what} FROM chars WHERE charname = %s", (name,))
+        return None if rows is None else rows[0] if rows else missing
+
+    def _query(self, question, values):
         if not self.login:
             return None
         try:
             db = pymysql.connect(host="127.0.0.1", user=self.login[0], password=self.login[1], database="xidb", connect_timeout=2, read_timeout=2)
             try:
                 with db.cursor() as c:
-                    c.execute(f"SELECT {what} FROM chars WHERE charname = %s", (name,))
-                    return c.fetchone() or missing
+                    c.execute(question, values)
+                    return c.fetchall()
             finally:
                 db.close()
         except pymysql.MySQLError as e:
-            log.warning("could not look up %s: %s", name, e)
+            log.warning("could not look that up: %s", e)
             return None

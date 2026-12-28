@@ -1,5 +1,6 @@
 // Path-finding on the server's navmeshes, for Python's ctypes. Build with build.sh.
 // Positions are the game's: x, y (height, negative is up), z.
+#include <DetourCommon.h>
 #include <DetourNavMesh.h>
 #include <DetourNavMeshQuery.h>
 #include <cstdio>
@@ -40,6 +41,39 @@ dtPolyRef nearest(Nav* n, const float* game, float* out)
     return ref;
 }
 
+const unsigned char kLedge = 5; // our own kind of ground, for the links over ledges
+
+// The mesh links ledges to the ground below in both directions, because monsters may climb them. Players can only drop
+// down, so without `climb` each link becomes one-way. Some are just steep spots, so with `climb` they stay, but cost so
+// much that a route takes as few as it can. Has to happen before the tile is added.
+void prepareLedges(unsigned char* data, bool climb)
+{
+    const auto* h = reinterpret_cast<const dtMeshHeader*>(data);
+    if (h->magic != DT_NAVMESH_MAGIC || h->version != DT_NAVMESH_VERSION)
+    {
+        return;
+    }
+    auto* polys = reinterpret_cast<dtPoly*>(data + dtAlign4(sizeof(dtMeshHeader)) + dtAlign4(sizeof(float) * 3 * h->vertCount));
+    for (int i = 0; i < h->polyCount; ++i)
+    {
+        if (polys[i].getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+        {
+            polys[i].setArea(kLedge);
+        }
+    }
+    auto* links = reinterpret_cast<dtOffMeshConnection*>(
+        data + dtAlign4(sizeof(dtMeshHeader)) + dtAlign4(sizeof(float) * 3 * h->vertCount) + dtAlign4(sizeof(dtPoly) * h->polyCount) +
+        dtAlign4(sizeof(dtLink) * h->maxLinkCount) + dtAlign4(sizeof(dtPolyDetail) * h->detailMeshCount) + dtAlign4(sizeof(float) * 3 * h->detailVertCount) +
+        dtAlign4(sizeof(unsigned char) * 4 * h->detailTriCount) + dtAlign4(sizeof(dtBVNode) * h->bvNodeCount));
+    for (int i = 0; i < h->offMeshConCount; ++i)
+    {
+        if (!climb && links[i].pos[1] > links[i].pos[4]) // starts at the top
+        {
+            links[i].flags &= ~DT_OFFMESH_CON_BIDIR;
+        }
+    }
+}
+
 float frand()
 {
     return static_cast<float>(rand()) / (static_cast<float>(RAND_MAX) + 1.0f);
@@ -65,7 +99,7 @@ extern "C"
         }
     }
 
-    void* nav_load(const char* path)
+    void* nav_load(const char* path, int climb)
     {
         FILE* f = fopen(path, "rb");
         if (!f)
@@ -85,7 +119,12 @@ extern "C"
                 break;
             }
             auto* data = static_cast<unsigned char*>(dtAlloc(t.size, DT_ALLOC_PERM));
-            if (!data || fread(data, t.size, 1, f) != 1 || dtStatusFailed(n->mesh->addTile(data, t.size, DT_TILE_FREE_DATA, t.ref, nullptr)))
+            const bool read = data && fread(data, t.size, 1, f) == 1;
+            if (read)
+            {
+                prepareLedges(data, climb != 0);
+            }
+            if (!read || dtStatusFailed(n->mesh->addTile(data, t.size, DT_TILE_FREE_DATA, t.ref, nullptr)))
             {
                 dtFree(data);
                 ok = false;
@@ -95,6 +134,7 @@ extern "C"
         // Same rule as the server: everything except disabled polygons (0x10)
         n->filter.setIncludeFlags(0xFFFF);
         n->filter.setExcludeFlags(0x10);
+        n->filter.setAreaCost(kLedge, climb ? 100.0f : 1.0f);
         if (!ok || dtStatusFailed(n->query.init(n->mesh, 65535)))
         {
             nav_free(n);

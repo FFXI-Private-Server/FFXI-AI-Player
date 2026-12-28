@@ -217,6 +217,20 @@ class World:
                 return path[0]
         return None
 
+    def climb_out(self, nav, slug, spot):
+        """In a pit that can't be walked out of: the way up to where a player can walk again. Empty when not in a pit."""
+        def free(at):
+            return any((path := nav.walk(at, line[1])) and distance(path[-1], line[1]) < 6 for line in self.exits[slug])
+        if free(spot):
+            return []
+        for line in self.exits[slug]:
+            path = nav.path(spot, line[1])
+            if path and distance(path[-1], line[1]) < 6:
+                for i, at in enumerate(path[1:-1], 1):
+                    if free(at):
+                        return path[1:i + 1]
+        return []
+
     def way_off(self, nav, slug, spot):
         """The nearest place that is connected to the rest of the zone."""
         for away in (2, 4, 6, 9, 12, 16, 20):

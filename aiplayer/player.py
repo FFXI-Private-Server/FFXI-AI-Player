@@ -788,12 +788,17 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             return
         # Mages stand back once their spells are worth more than their staff
         back = self.team and me.job in (3, 4) and me.level >= 8 and len(me.party) > 2
+        route = self.nav.walk(me.pos, mob.pos) if self.nav and away > 2.2 else []
+        if away > 5 and not route:
+            self.hands_off[mob.id] = now + 60       # behind a wall or up a cliff: never straight at it
+            if me.status == ENGAGED:
+                self.action(0x04, me)
+            return self._fight_over()
         if back:
             if away > 14:
-                self.path = self.nav.path(me.pos, mob.pos)[1:] or [mob.pos]
+                self.path = route[1:] or [mob.pos]
                 self._walk(dt, stop=12)
         elif away > 2.2:
-            route = self.nav.path(me.pos, mob.pos) if self.nav else []
             self.path = route[1:] or [mob.pos]
             self._walk(dt, stop=1.8)
         self._face(mob.pos)
@@ -948,7 +953,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             if self.benched:
                 hardest = EVEN_MATCH - 2        # nobody there to heal it: easy prey only
             easiest = TOO_WEAK if farming or doing in ("nm", "mission") else TOO_WEAK + 1  # easy prey still pays
-            if easiest <= rating <= hardest and self.nav.path(me.pos, mob.pos):
+            if easiest <= rating <= hardest and self.nav.there_and_back(me.pos, mob.pos):
                 return self._engage(now, mob, f"level {level}")
             self.skip[key] = now + (120 if rating > hardest else 600)
         if self.task:
@@ -1009,6 +1014,10 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             return False
         self.next_footing = now + 10
         if self.world.connected(self.nav, self.nav_zone, self.me.pos):
+            if not self.following:
+                self.path = self.world.climb_out(self.nav, self.nav_zone, self.me.pos)
+                if self.path:
+                    log.info("climbing out of a pit, to %.0f, %.0f", self.path[-1][0], self.path[-1][2])
             return False
         self.stepping_off = self.world.way_off(self.nav, self.nav_zone, self.me.pos)
         if self.stepping_off:
@@ -1027,7 +1036,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     def _wander(self, reach):
         for _ in range(5):
             spot = self.nav.random(self.me.pos, reach) if self.nav else None
-            if spot and 10 < distance(spot, self.me.pos) < reach * 1.5 and all(distance(spot, line[1]) > 12 for line in self.world.exits[self.nav_zone]):
+            if spot and 10 < distance(spot, self.me.pos) < reach * 1.5 and all(distance(spot, line[1]) > 12 for line in self.world.exits[self.nav_zone]) and self.nav.there_and_back(self.me.pos, spot):
                 return self._go(spot)
         return False
 
@@ -1036,7 +1045,10 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         leader = me.entities.get(self.following)
         if leader:
             if distance(leader.pos, me.pos) > 6:
-                self.path = self.nav.path(me.pos, leader.pos)[1:-1] or [leader.pos]
+                route = self.nav.path(me.pos, leader.pos)
+                if not route and distance(leader.pos, me.pos) > 10:
+                    return True         # no way there: wait, rather than walk through a wall
+                self.path = route[1:-1]
                 # Aim a few steps short, so it doesn't stand inside them
                 self.path.append(tuple(l + (m - l) * min(1, self.gap / max(distance(leader.pos, me.pos), 0.1)) for l, m in zip(leader.pos, me.pos)))
             return True

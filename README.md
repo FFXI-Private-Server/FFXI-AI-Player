@@ -42,6 +42,8 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - A person who joined is followed until they say something else. "Attack the Bumblebee" works for any monster near them.
 - "/yell can I have 5 join me in East Sarutabaruta?" (or /shout) is heard by all of them, and the nearest group answers. For four or five, its leader
   invites the person; for fewer, that many players go and wait for an invite. /echo can't work: the game never sends it to the server.
+- They go where a player can go: down a ledge, but not up one. The server's navmeshes let monsters climb, so a climb is only used when there is no
+  other way, such as out of a pit. They never walk straight at something behind a wall.
 - Nobody stays behind as the leader of an empty party: whoever is left alone in one leaves it.
 - "Bring the others" or "invite the other AI players" makes the rest of the group come along, as far as the party has room. The person sends the invites.
 - People come first: if someone asks for help or needs a party, an AI player leaves its own party to join them, and goes back afterwards.

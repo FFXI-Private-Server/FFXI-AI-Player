@@ -16,6 +16,10 @@ from .names import pattern
 log = logging.getLogger("brain")
 
 
+# The model repeating what it was told to do instead of doing it
+LEAK = re.compile(r"keep (these|this|it) exactly|in your own words|short line (of chat|to your party)|\((say|tell|answer) (this|\w+ this|\w+, who)|don'?t repeat what was said", re.I)
+
+
 def clean(line, name, limit=110):
     """Makes the model's text safe for the game's chat: one plain line that can't be a command."""
     line = re.sub(r"\*[^*]*\*", "", str(line or ""))
@@ -24,6 +28,10 @@ def clean(line, name, limit=110):
     # The game shows who is talking, so "[AI]Nara says:" and the like come off
     me = rf"(?:{pattern(name)}|party member)"
     line = re.sub(rf"^(?:[\s\"]*(?:[\[{{(]?{me}[\]}})]?(?:\s*\([^)]*\))?(?:\s+(?:says?|said|replies|replied))?\s*:|[\[{{]{me}[\]}}]))+\s*", "", line, flags=re.I)
+    line = re.sub(rf"^\W*{me}\s+(?:says?|said|replies|replied)\s*,?\s*(['\"])(.*?)\1?\s*$", r"\2", line.strip(), flags=re.I)
+    if LEAK.search(line):
+        return ""
+    line = re.sub(r"\[ai\]\s?([a-z])", lambda m: "[AI]" + m[1].upper(), line, flags=re.I)
     line = re.sub(r"\s+", " ", line).strip(' "')
     line = line.lstrip("!/@#$%^&*.<>|\\ ")
     if len(line) > limit:

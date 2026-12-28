@@ -782,12 +782,15 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
             self.rest_until, told = 0.0, False      # everyone is healed
         if off and not told:
             full = me.hpp >= 60                     # they want to leave: just enough to survive the way
+        hurried = now < self.ready_until and not told
+        if hurried:
+            full = me.hpp >= 45 and me.mpp >= 15    # a person wants the next fight now
         if self.resting and ((full and not told) or now - self.last_hit < 5):
             if healing:
                 self.send(0x0E8, struct.pack("<I", 2))
                 self.busy_until = now + 1.5
             self.resting = False
-        elif not self.resting and (told or me.hpp < (40 if off else 60) or me.mpp < 35 and not off) and now - self.last_hit > 6:
+        elif not self.resting and (told or me.hpp < (40 if off or hurried else 60) or me.mpp < (15 if hurried else 35) and not off) and now - self.last_hit > 6:
             self.resting, self.path, self.last_attack = True, [], 0.0
             log.info("resting at %d%% health, %d%% magic", me.hpp, me.mpp)
             if off and not told and self.leader is self:

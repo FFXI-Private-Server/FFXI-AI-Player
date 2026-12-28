@@ -80,8 +80,8 @@ class P(Roles):
         self.last_provoke = self.last_cast = self.casting_until = self.busy_until = 0.0
         self.c, self.shops, self.talking_to = {"ai_names": AI}, {"spells": {}}, {}
         self.nav = NS(walk=lambda a, b: [a, b])
-        self.world = NS(monsters=lambda z: {900: "Bee"})
-        self.acted, self.sent = [], []
+        self.world = NS(monsters=lambda z: {900: "Bee"}, title=str.title)
+        self.acted, self.sent, self.outbox = [], [], []
     def _alone(self): return False
     def _monster(self, id): return "Bee"
     def _attacked(self, now, actor, target): self.foe_on[actor] = target
@@ -230,6 +230,34 @@ class Pulling(unittest.TestCase):
         for p in self.players:
             p._hears_roles(self.now, 4, "Kbtaru", "pull")
         self.assertEqual((self.tank.crew.order["kind"], self.tank.crew.order["who"]), ("follow", 50))
+        self.assertTrue(self.waits(self.thief, 1))
+
+    def test_a_hunt_in_this_zone_does_not_stop_the_pulls(self):
+        self.tank.crew.order = {"kind": "hunt", "until": self.now + 99, "zone": "here"}
+        self.assertTrue(self.waits(self.thief, 9))
+
+    def test_told_to_wait_then_pull(self):
+        self.tank.crew.order = {"kind": "stay", "who": 50, "until": self.now + 99, "zone": None}
+        self.assertFalse(self.waits(self.thief, 9))
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "ready keep pulling")
+        self.assertTrue(self.waits(self.thief, 1))
+
+    def test_says_why_not_once(self):
+        self.healer.me.mpp = 5
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "pull")
+        self.assertFalse(self.waits(self.thief, 20))
+        self.assertEqual([o[3] for o in self.thief.outbox], ["can't pull yet, [AI]Popo has only 5% magic"])
+        self.assertFalse(any(p.outbox for p in self.players if p is not self.thief))
+        self.healer.me.mpp = 100
+        self.assertTrue(self.waits(self.thief, 1))
+
+    def test_ready_takes_more_risk(self):
+        self.healer.me.mpp = 30
+        self.assertFalse(self.waits(self.thief, 9))
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "ready")
         self.assertTrue(self.waits(self.thief, 1))
 
     def test_level_sync(self):

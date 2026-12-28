@@ -21,6 +21,7 @@ ROLES = ("tank", "healer", "puller")
 ENGAGED, HEALING = 1, 33
 PROVOKE = 35
 REST_TIME = 240
+PARTY = 4               # the chat channel
 CAMP = 12               # a monster this close to the camp has arrived
 GO_TIME, BACK_TIME = 45, 40
 STANDS_STILL = 7        # seconds until a person who stopped walking wants a fight here
@@ -108,6 +109,8 @@ class Roles:
     rest_until = 0.0                    # a person said to rest: until everyone is healed, or this time
     ready_until = 0.0                   # a person said they are ready: no need to wait until they stand still
     level_seen = 0
+    why_not = ("", 0.0)                 # why it isn't pulling, and when that was last logged
+    asked_to_pull = False               # a person asked, and has not seen a pull or heard why not
     wanted = None                       # the kind of monster a person asked for
 
     def _roles(self):
@@ -158,30 +161,62 @@ class Roles:
 
     def _ready_for_more(self):
         """Is everyone in the party who is here healthy enough for the next one?"""
-        me = self.me
+        return not self._not_ready()
+
+    def _not_ready(self, hurried=False):
+        """Who the next pull has to wait for, in words, or None. A person who says they are ready takes more risk."""
+        me, health, magic = self.me, 45 if hurried else 65, 15 if hurried else 40
         for m in me.party_others:
-            if m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < 50 and (m.hpp < 65 or me.entities[m.id].status in (ENGAGED, HEALING)):
-                return False
+            e = me.entities.get(m.id)
+            if not e or distance(e.pos, me.pos) >= 50:
+                continue
+            if m.hpp < health:
+                return f"{m.name} has only {m.hpp}% health"
+            if e.status == ENGAGED:
+                return f"{m.name} is still fighting"
+            if e.status == HEALING and not hurried:
+                return f"{m.name} is resting"
         healer = next((p for p in self.everyone if p.name == self._roles()["healer"] and p.me), None)
-        return me.hpp >= 65 and not me.dead and not (healer and (healer.resting or healer.me.mpp < 40))
+        if healer and (healer.me.mpp < magic or healer.resting and not hurried):
+            return f"{healer.name} has only {healer.me.mpp}% magic"
+        return f"{self.name} has only {me.hpp}% health" if me.hpp < health or me.dead else None
+
+    def _cannot_pull(self, now, why, tell=True):
+        """Notes why there is no pull, and tells a person who asked for one."""
+        if self.why_not[0] != why or now - self.why_not[1] > 60:
+            self.why_not = (why, now)
+            log.info("not pulling: %s", why)
+        if tell and self.asked_to_pull:
+            self.asked_to_pull = False
+            self.outbox.append((now + 0.5, PARTY, None, f"can't pull yet, {why}"))
+        return False
 
     def _pull_for_person(self, now):
         """With a person in the party: once they stand still somewhere with monsters, the puller starts. True while busy with that."""
         me = self.me
         people = [m for m in me.party_others if m.name not in self.c["ai_names"]]
         order = self.crew.order if self.team else None
-        if not people or self.no_pull or self.pull or not self.nav_zone or self.path or (order and order["kind"] in ("stay", "rest", "hunt")) or (self.task and self.task["kind"] != "hunt"):
+        if not people or self.pull or not self.nav_zone or self._puller() is not self:
             return False
+        if self.no_pull:
+            return self._cannot_pull(now, "told not to")
+        if order and order["until"] > now and (order["kind"] in ("stay", "rest") or order["kind"] == "hunt" and order["zone"] != self.nav_zone):
+            return self._cannot_pull(now, "we're on our way to town" if order["kind"] == "rest" else "we're told to wait" if order["kind"] == "stay" else f"we're on our way to {self.world.title(order['zone'])}")
+        if self.path or (self.task and self.task["kind"] != "hunt"):
+            return self._cannot_pull(now, "busy walking" if self.path else "busy with something else", tell=False)
         here = next((me.entities[m.id] for m in people if m.id in me.entities), None)
         if not here or apart(here.pos, me.pos) > 25 or not self.world.monsters(self.nav_zone):
             self.person_at = (None, now)
-            return False
+            return self._cannot_pull(now, "too far from you" if self.world.monsters(self.nav_zone) else "there are no monsters in this area")
         if self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:
             self.person_at = (here.pos, now)
-        if now < self.rest_until or now - self.person_at[1] < STANDS_STILL and now > self.ready_until or now < self.next_pull or now < self.busy_until or self._puller() is not self:
+        if now < self.rest_until or now - self.person_at[1] < STANDS_STILL and now > self.ready_until or now < self.next_pull or now < self.busy_until:
             return False
-        if self._foes(now) or not self._ready_for_more():
+        if self._foes(now):
             return False
+        waits_for = self._not_ready(hurried=now < self.ready_until)
+        if waits_for:
+            return self._cannot_pull(now, waits_for)
         names = self.world.monsters(self.nav_zone)
         if self.wanted:
             names = matching(names, self.wanted)
@@ -193,8 +228,10 @@ class Roles:
                 if self.wanted:
                     self._say_to_party(now, f"There is no {self.wanted} close by that we can take. You'll pull something else.", (self.wanted,), fallback=f"no {self.wanted} here we can take, pulling something else", urgency=0)
                     self.wanted, self.next_pull = None, 0.0
+                else:
+                    self._cannot_pull(now, "nothing near us that gives experience, let's move on")
             return now < self.busy_until
-        self.wanted, self.ready_until = None, 0.0
+        self.wanted, self.ready_until, self.asked_to_pull = None, 0.0, False
         self._fetch(now, mob)
         return True
 
@@ -335,8 +372,8 @@ class Roles:
             words = (f"{self._roles_said()}.", tuple(n for n in self._roles().values() if n))
         elif order[0] == "pull":
             self.wanted, self.rest_until = order[1], 0.0
-            self._stay_with_person(now, ("rest", "hunt"))       # here, not somewhere else
-            self.no_pull, self.ready_until, self.next_pull = False, now + 30, 0.0
+            self._stay_with_person(now, ("rest", "hunt", "stay"))       # here, not somewhere else
+            self.no_pull, self.ready_until, self.next_pull, self.asked_to_pull = False, now + 30, 0.0, True
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
             words = (f"OK, {who} pulls{' a ' + order[1] if order[1] else ''} now.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))

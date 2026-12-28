@@ -36,6 +36,12 @@ class Names(unittest.TestCase):
                      "[AI]Bert: [AI]Bert says: hello there", "{party member says: hello there", '"[AI]Bert says: hello there"', "[[AI]Bert] hello there"):
             self.assertEqual(clean(line, "[AI]Bert"), "hello there")
 
+    def test_its_instructions_are_not_said(self):
+        self.assertEqual(clean("[AI]Kuku says, '[AI]Sha pulls now. Keep these exactly: [AI]Sha, pull.'", "[AI]Kuku"), "")
+        self.assertEqual(clean("(Say this to your party: hi)", "[AI]Kuku"), "")
+        self.assertEqual(clean("[AI]Kuku says, 'ok [AI]sha pulls now!'", "[AI]Kuku"), "ok [AI]Sha pulls now!")
+        self.assertEqual(clean("don't stop, it's fine", "[AI]Kuku"), "don't stop, it's fine")
+
     def test_other_names_stay(self):
         for line in ("Kbtaru says we should go", "Kbtaru: over here", "bert is my name", "[AI]Popo, come here", "bert says hi to all"):
             self.assertEqual(clean(line, "[AI]Bert"), line)

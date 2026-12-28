@@ -65,7 +65,7 @@ class Banter:
         others = [p for p in self._team() if p is not self and not p.me.dead]
         if turns <= 0 or not others:
             return
-        named = [p for p in others if re.search(rf"\b{p.name}\b", words, re.I)]
+        named = [p for p in others if mentions(words, p.name)]
         random.choice(named or others).to_answer = (self.name, words, turns - 1)
 
     def _chat(self, now):

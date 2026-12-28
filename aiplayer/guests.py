@@ -15,6 +15,7 @@ from .net import LEVEL_SYNC
 log = logging.getLogger("guests")
 TELL, PARTY = 3, 4
 PARTY_SIZE = 6
+BIG_GROUP = 3           # pairs and loners don't look for people, but they do join who asks
 FAR = (99, 999)
 LOOK_EVERY = 1                  # often, to notice a flag that is quickly turned off and on again
 ASK_AGAIN = 15                  # only if the flag was down in between
@@ -157,7 +158,7 @@ class Guests:
 
     def _look_for_people(self, now):
         crew, seekers = self.crew, self.c["seekers"]
-        if crew.asking or any(not g["joined"] for g in crew.guests.values()) or crew.moogle or len(self.me.party) < 2:
+        if crew.asking or any(not g["joined"] for g in crew.guests.values()) or crew.moogle or len(self.me.party) < 2 or len(crew.players) < BIG_GROUP:
             return                      # one at a time
         for name, who in seekers.look(now, self.c["ai_names"]).items():
             if name in crew.guests or any(p.helping and p.helping["name"] == name for p in self.everyone):
@@ -165,7 +166,7 @@ class Guests:
             mine = self._steps_to(who["zone"])
             if mine is None:
                 continue
-            others = [p._how_near(who) for p in self.everyone if p.crew is not crew and p.free and len(p.crew.players) > 1 and p.me.party_others]
+            others = [p._how_near(who) for p in self.everyone if p.crew is not crew and p.free and len(p.crew.players) >= BIG_GROUP and p.me.party_others]
             nearest = min(self._team(), key=lambda p: p._how_near(who))
             if min(others, default=FAR) < nearest._how_near(who) or not seekers.may_ask(name, now):
                 continue
@@ -199,7 +200,7 @@ class Guests:
         if not self.c["seekers"].first_to_hear(name, now):
             return
         who = self.c["whereabouts"].person(name)
-        free = [p for p in self.everyone if p.free and len(p.crew.players) > 1 and not set(p.crew.guests) - {name}]
+        free = [p for p in self.everyone if p.free and len(p.crew.players) >= BIG_GROUP and not set(p.crew.guests) - {name}]
         if not who or not free:
             return
         nearest = min(free, key=lambda p: p._how_near(who))

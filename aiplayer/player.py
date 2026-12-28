@@ -426,7 +426,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         boss = self._is_owner(sender)
         if boss and wants == "follow":
             return self._help(now, sender)
-        if self.team and wants in ("hunt", "shop", "rest", "level", "follow", "nm", "farm", "mission"):
+        if self.team and (self.grouped or boss) and wants in ("hunt", "shop", "rest", "level", "follow", "nm", "farm", "mission"):
             if boss:
                 return self._tell(now, sender, *self._obey(now, wants, zone, sender), channel)
             if wants != "follow":
@@ -450,7 +450,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
     def _may_repeat(self, line, sender):
         """Its own earlier lines that this person has heard, or could have. Never what it told someone else in private."""
         _, _, channel, _, to = line
-        return to == sender or (not to and (channel != PARTY or bool(self.team) or sender in [m.name for m in self.me.party.values()]))
+        return to == sender or (not to and (channel != PARTY or self.grouped or sender in [m.name for m in self.me.party.values()]))
 
     def _question(self, now, channel, sender, text):
         self.talking_to[sender] = now
@@ -501,19 +501,21 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         doing = f"fighting a {self._monster(self.target.id)}" if self.target else "resting" if self.resting else self.plan
         trip = self.crew.trip if self.team else None
         if trip and trip.going and trip.stop:
-            doing = f"on a shopping trip with the party, heading to {trip.stop['name']}, because {trip.asker} said \"{trip.reason}\""
+            doing = f"on a shopping trip{' with the party' if self.grouped else ''}, heading to {trip.stop['name']}, because {trip.asker} said \"{trip.reason}\""
         facts = [f"level {me.level} {JOBS[me.job] if me.job < len(JOBS) else 'adventurer'}, at {self._where()}",
                  f"health {me.hpp}%", f"right now: {self._way_to_person() or doing}"]
         if me.exp_next:
             facts.append(f"{me.exp} of {me.exp_next} experience to the next level")
         if others:
             facts.append("in a party with " + ", ".join(others) + (", which is full" if len(others) == 5 else ""))
-        if self.team:
+        if self.grouped:
             facts.append(("you are" if self.leader is self else f"{self.leader.name} is") + " the party leader")
             facts.append("your party votes on things like pooling gil and trips to town; the majority wins, and on a tie the leader decides and has the final word")
             goal = self.c["goal_level"]
             facts.append("your party has leveled all six starting jobs to " + str(goal) if self.crew.turn[1] else
                          f"your party's goal is for everyone to reach level {goal}, then change jobs and start again from level 1, until all of you have all six starting jobs at {goal}. After that you do the support job quest together")
+        elif self.team:
+            facts.append(f"you play on your own most of the time, and like it, but you join people who ask. Your goal is level {self.c['goal_level']} on all six starting jobs, one after another")
         if me.jobs_unlocked:
             facts.append(self._jobs_list()[0].replace("I have", "your jobs:"))
         facts.append(f"you have {me.gil} gil")
@@ -524,10 +526,10 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             facts.append("on the auction house right now: " + ", ".join(dict.fromkeys(self.shops["all_names"].get(s["item"], "something") for s in self.memory["sales"])))
         if self.helping:
             facts.append(f"you do what {self.helping['name']} says while you play together")
-            facts.append(f"you left the AI party for a while to play with {self.helping['name']}" + ("" if self.helping["joined"] else ", and wait for their party invite"))
+            facts.append(f"you stopped what you were doing to play with {self.helping['name']}" + ("" if self.helping["joined"] else ", and wait for their party invite"))
         if self.team:
             facts.append(self._what_next())
-        facts.append(f"home is {self.c['city']}. You can walk anywhere on the mainland if it's a good idea at your level, but you go with your party")
+        facts.append(f"home is {self.c['city']}. You can walk anywhere on the mainland if it's a good idea at your level" + (", but you go with your party" if self.grouped else ""))
         titles = self._titles()
         facts += [self._about_place(titles[t]) for t in places(about, titles)[:2]]
         if self.team and self.crew.goal:
@@ -605,7 +607,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             words, rest = split_line(words)
             if rest:                    # the game cuts off long lines
                 self.outbox.appendleft((now + 1.5, channel, to, rest))
-            with_party = channel == PARTY and bool(self.team)
+            with_party = channel == PARTY and self.grouped
             if with_party and self._listeners():
                 channel = SAY           # someone is standing here: let them follow the discussion
             if channel == TELL:

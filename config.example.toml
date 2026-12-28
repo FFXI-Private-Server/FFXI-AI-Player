@@ -36,3 +36,29 @@ leader = "[AI]Nara"
 home = "windurst_woods"
 hunting = [[6, "east_sarutabaruta"], [13, "tahrongi_canyon"], [75, "buburimu_peninsula"]]
 zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]
+
+# Those who play alone or in pairs, in the other starting area of their city
+
+[[groups]]
+name = "San d'Oria roamers"
+roam = true
+city = "San d'Oria"
+home = "southern_san_doria"
+hunting = [[7, "east_ronfaure"], [14, "la_theine_plateau"], [75, "valkurm_dunes"]]
+zones = ["southern_san_doria", "northern_san_doria", "port_san_doria", "west_ronfaure", "east_ronfaure", "la_theine_plateau", "valkurm_dunes"]
+
+[[groups]]
+name = "Bastok roamers"
+roam = true
+city = "Bastok"
+home = "bastok_mines"
+hunting = [[7, "north_gustaberg"], [14, "konschtat_highlands"], [75, "valkurm_dunes"]]
+zones = ["bastok_mines", "bastok_markets", "port_bastok", "south_gustaberg", "north_gustaberg", "konschtat_highlands", "valkurm_dunes"]
+
+[[groups]]
+name = "Windurst roamers"
+roam = true
+city = "Windurst"
+home = "windurst_woods"
+hunting = [[7, "west_sarutabaruta"], [14, "tahrongi_canyon"], [75, "buburimu_peninsula"]]
+zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]

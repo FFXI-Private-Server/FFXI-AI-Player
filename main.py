@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs the AI players: each logs in, plays, and logs back in if the server restarts."""
 import argparse
+import itertools
 import json
 import logging
 import re
@@ -75,8 +76,14 @@ def main():
     for group in config.pop("groups"):
         # They can walk anywhere, but shop in their own city
         shops = load(json.loads(catalogue), group["zones"])
-        members = [Player(config | group | p, tables, world, brain, shops) for p in everyone if p["city"] == group["city"] and (not args.names or p["name"] in args.names)]
-        if config.get("party") and len(members) > 1:
+        members = [Player(config | group | p, tables, world, brain, shops) for p in everyone if p.get("group", p["city"]) == group.get("name", group["city"]) and (not args.names or p["name"] in args.names)]
+        if group.get("roam"):
+            for _, few in itertools.groupby(members, key=lambda p: p.c.get("pair") or p.name):
+                few = list(few)
+                if len(few) > 1:
+                    Crew(few, few[0])       # friends who always play together
+                few[0].c["alone"] = len(few) == 1
+        elif config.get("party") and len(members) > 1:
             Crew(members, next((p for p in members if p.name == group["leader"]), members[0]))
         players += members
 

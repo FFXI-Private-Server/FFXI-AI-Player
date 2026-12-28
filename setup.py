@@ -44,6 +44,29 @@ PLAYERS = [
     ("Windurst", "[AI]Sha", MITHRA, 7, 1, THF, "a Mithra thief from Windurst: calm, quiet, sees everything, dry humour"),
     ("Windurst", "[AI]Kuku", TARU_M, 3, 0, BLM, "a Tarutaru black mage from Windurst: top of his class and never lets you forget it"),
 ]
+# Those who roam: (city, name, race, face, size, job, who they are, the pair they are in or None). Pairs stand next to each other, the leader first.
+ROAMERS = [
+    ("San d'Oria", "[AI]Garrick", HUME_M, 2, 1, WAR, "a Hume warrior in San d'Oria, married to Maribel, who plays with you: easygoing, bad jokes, lets her decide", "garrick"),
+    ("San d'Oria", "[AI]Maribel", HUME_F, 3, 1, WHM, "a Hume white mage in San d'Oria, married to Garrick, who plays with you: organised, warm, teases him a lot", "garrick"),
+    ("San d'Oria", "[AI]Aurelie", ELVAAN_F, 5, 1, RDM, "an Elvaan red mage from San d'Oria, best friend of Fenton: proud, elegant, secretly loves gossip", "aurelie"),
+    ("San d'Oria", "[AI]Fenton", ELVAAN_M, 6, 2, THF, "an Elvaan thief from San d'Oria, best friend of Aurelie: sly, lazy, always looking for a bargain", "aurelie"),
+    ("San d'Oria", "[AI]Roland", ELVAAN_M, 1, 2, WAR, "an Elvaan warrior from San d'Oria who travels alone: old-fashioned, honourable, likes quiet forests", None),
+    ("San d'Oria", "[AI]Brom", GALKA, 1, 2, MNK, "a Galka monk who wanders Ronfaure alone: patient, hums while fighting, gives good advice", None),
+    ("San d'Oria", "[AI]Tilly", MITHRA, 3, 0, THF, "a Mithra thief living in San d'Oria who plays solo: restless, curious, asks a lot of questions", None),
+    ("Bastok", "[AI]Hilda", HUME_F, 4, 1, WAR, "a Hume warrior from Bastok, big sister of Otto, who plays with you: bossy, brave, protective", "hilda"),
+    ("Bastok", "[AI]Otto", HUME_M, 5, 0, BLM, "a Hume black mage from Bastok, little brother of Hilda: clumsy, enthusiastic, forgets to rest", "hilda"),
+    ("Bastok", "[AI]Stroud", GALKA, 2, 2, WAR, "a Galka warrior from Bastok who fights alone: blunt, tough, a soft spot for beginners", None),
+    ("Bastok", "[AI]Jarek", HUME_M, 7, 1, THF, "a Hume thief from Bastok who plays solo: fast talker, optimistic, always has a plan to get rich", None),
+    ("Bastok", "[AI]Vesna", HUME_F, 1, 0, RDM, "a Hume red mage from Bastok who likes to solo: witty, independent, knows a lot about monsters", None),
+    ("Bastok", "[AI]Grom", GALKA, 7, 2, MNK, "a Galka monk from Bastok who trains alone: calm, very few words, counts every punch", None),
+    ("Windurst", "[AI]Mika", MITHRA, 4, 1, THF, "a Mithra thief from Windurst, partner in crime of Nomomo: cheerful, impulsive, loves shiny things", "mika"),
+    ("Windurst", "[AI]Nomomo", TARU_M, 5, 0, RDM, "a Tarutaru red mage from Windurst, partner in crime of Mika: careful, worries a lot, very loyal", "mika"),
+    ("Windurst", "[AI]Boruru", TARU_M, 1, 1, WAR, "a Tarutaru warrior from Windurst, twin of Lulina: thinks he is huge, charges first", "boruru"),
+    ("Windurst", "[AI]Lulina", TARU_F, 6, 0, WHM, "a Tarutaru white mage from Windurst, twin of Boruru: sensible, keeps him alive, sighs often", "boruru"),
+    ("Windurst", "[AI]Zuri", MITHRA, 6, 1, MNK, "a Mithra monk from Windurst who hunts alone: proud, energetic, competitive about everything", None),
+    ("Windurst", "[AI]Kipipi", TARU_F, 3, 0, BLM, "a Tarutaru black mage from Windurst who studies alone: absent-minded professor, loves lore", None),
+    ("Windurst", "[AI]Rashka", MITHRA, 1, 1, WAR, "a Mithra warrior from Windurst who plays solo: laid-back, night owl, likes long walks", None),
+]
 
 
 def create(c, city, name, race, face, size, job):
@@ -78,11 +101,11 @@ def main():
     have = {p["name"]: p for p in old_config.get("players", [])}
     db = pymysql.connect(host="127.0.0.1", user="root", password=os.environ["DB_ROOT_PASSWORD"], database=DB)
     c = db.cursor()
-    for city, name, race, face, size, job, persona in PLAYERS:
+    for city, name, race, face, size, job, persona, *roams in PLAYERS + ROAMERS:
         old = have.get(name)
         login, password = (old["login"], old["password"]) if old else create(c, city, name, race, face, size, job)
         text += "\n[[players]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in dict(
-            name=name, city=city, job=job, login=login, password=password, persona=persona).items())
+            name=name, city=city, job=job, login=login, password=password, persona=persona, **(dict(group=f"{city} roamers", pair=roams[0] or "") if roams else {})).items())
     for key in ("owner", "owner_account"):
         if key in old_config:
             text = re.sub(rf"^{key} = \S+", lambda _: f"{key} = {json.dumps(old_config[key])}", text, flags=re.M)

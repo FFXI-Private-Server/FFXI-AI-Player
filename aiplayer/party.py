@@ -152,8 +152,14 @@ class Partying:
 
     @property
     def team(self):
-        """The AI players it plays with, or nobody while it helps a person or makes room for one."""
-        return self.crew.players if len(self.crew.players) > 1 and not self.busy else []
+        """The AI players it plays with, or nobody while it helps a person or makes room for one.
+        A loner is a team of one: it decides for itself, with the same shopping, selling and job rounds."""
+        return self.crew.players if (len(self.crew.players) > 1 or self.c.get("alone")) and not self.busy else []
+
+    @property
+    def grouped(self):
+        """Plays with other AI players now."""
+        return len(self.team) > 1
 
     @property
     def leader(self):

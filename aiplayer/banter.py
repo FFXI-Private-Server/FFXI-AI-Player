@@ -34,6 +34,8 @@ class Banter:
 
     def _say_to_party(self, now, meaning, must=(), turns=0, fallback=None, urgency=1):
         """Has the model put `meaning` in this player's own words. `must` are names or numbers that have to survive."""
+        if not self.me.party_others:
+            return
         fallback = fallback or meaning
         asked = self.brain.ask(self.answers, ("party line", fallback, must, turns), self._persona(to_party=True), self._party_history() + [{"role": "user", "content":
             f"(Say this to your party in your own words, as one short line of chat: {meaning}"

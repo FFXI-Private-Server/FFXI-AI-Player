@@ -194,8 +194,7 @@ class Partying:
                 h["alone"] = None if people else h["alone"] or now
                 if h["alone"] and now - h["alone"] > 20:
                     log.info("done helping %s", h["name"])
-                    if me.party_others:
-                        self.send(0x06F, bytes(4))
+                    self.send(0x06F, bytes(4))      # even when alone: a party of one would block the others' invites
                     self.helping = self.following = self.task = self.solo = None
             elif now - h["since"] > WAIT_FOR_INVITE:
                 self._tell(now, h["name"], "I didn't get an invite, so I'm going back to my group. Tell me if you still want me to come.")

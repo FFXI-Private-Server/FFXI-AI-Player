@@ -228,7 +228,7 @@ class Jobs:
         new = [name(j) for j in mine if j not in good]
         parts = [f"level {me.jobs[j]} {name(j)}" for j in good]
         words = "I have " + ", ".join(parts) if parts else "I have no job above level 1"
-        return words + (f". At level 1: {', '.join(new)}" if new else ""), (*parts, *new)
+        return words + (f". At level 1: {', '.join(new)}" if new else ""), (*parts, *([f"at level 1: {', '.join(new)}"] if new else []))
 
     def _talk_jobs(self, now, channel, sender, pick):
         """Somebody asks which jobs it has, or picks one."""

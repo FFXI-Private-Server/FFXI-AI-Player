@@ -628,7 +628,7 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             if self._travel(self.c["home"]):
                 self._wander(40)
                 self.busy_until = now + random.uniform(15, 40)
-        elif self.plan == "hunt":
+        elif self.plan == "hunt" or self.team:      # its own plans are for when it is alone
             self._hunt(now)
         elif self.plan == "rest in town":
             if self._travel(self.c["home"]) and now > self.busy_until:

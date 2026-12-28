@@ -31,6 +31,7 @@ from .guests import Guests, calls_for
 log = logging.getLogger("player")
 
 TICK = 0.35
+LONGEST_WAIT = 240                  # seconds the party stands still for someone who is missing
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
 YELL = 26
 # Message numbers, from the server's data/enums/msg_basic.yaml
@@ -782,6 +783,11 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         self.target, self.path = None, []
         self.busy_until = time.monotonic() + random.uniform(1.0, 3.0)
 
+    def _someone_in_front(self, mob):
+        """Is anyone else in the party fighting right there? If not, a mage has to use its staff too."""
+        near = [self.me.entities[m.id] for m in self.me.party_others if m.id in self.me.entities]
+        return any(e.status == ENGAGED and e.hpp > 0 and distance(e.pos, mob.pos) < 12 for e in near)
+
     def _fight(self, now, dt):
         me, mob = self.me, self.target
         if mob.id not in me.entities or mob.hpp == 0 or now - self.fight_started > 240:
@@ -799,7 +805,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
                 self.last_attack = now
             return
         # Mages stand back once their spells are worth more than their staff
-        back = self.team and me.job in (3, 4) and me.level >= 8 and len(me.party) > 2
+        back = me.job in (3, 4) and me.level >= 8 and self._someone_in_front(mob)
         route = self.nav.walk(me.pos, mob.pos) if self.nav and away > 2.2 else []
         if away > 5 and not route:
             self.hands_off[mob.id] = now + 60       # behind a wall or up a cliff: never straight at it
@@ -880,15 +886,31 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             return p.me.id in me.party and here and (self.path or not (p.resting or p.me.hpp < 60)) and not p.me.dead
         missing = [p.name for p in self.team if p is not self and not p.busy and p is not self.crew.away and not p._waits_for_escort() and not ready(p) and not (p._job_due() and not self.crew.moogle)]
         missing += self._guests_missing()
+        if self._told_to_go():
+            # A person wants to go now. Whoever is in another zone catches up on the way
+            missing = [p.name for p in self.team if p.name in missing and p.me and p.me.zone == me.zone and not p.me.dead]
         going_to_change = self.crew.moogle and self.nav_zone == self.crew.moogle["zone"]    # there, everyone walks to the Mog House alone
         if not missing or (going_to_change and self._job_due()):
             self.crew.waiting_since = None
             return False
         if self.crew.waiting_since is None:
             self.crew.waiting_since = now
+            self.crew.waiting_said = False
             log.info("waiting for %s", ", ".join(missing))
+        waited = now - self.crew.waiting_since
+        if waited > 15 and not self.crew.waiting_said:
+            self.crew.waiting_said = True
+            self._say_to_party(now, f"We're waiting here for {' and '.join(missing)}.", tuple(missing))
         # Someone coming back from the home point needs a while. After that, carry on with who is here.
-        return now - self.crew.waiting_since < 600
+        return waited < (30 if self._told_to_go() else LONGEST_WAIT)
+
+    def _told_to_go(self):
+        """A person told the party to go somewhere, and it hasn't arrived."""
+        crew = self.crew
+        if crew.trip and crew.trip.going and crew.trip.person:
+            return True
+        order = crew.order
+        return bool(order and order["kind"] in ("hunt", "rest") and crew.guests and order["until"] > time.monotonic() and self.nav_zone != (order["zone"] or self.c["home"]))
 
     def _waits_for_escort(self):
         """Knocked out twice on the way back to the party: it stays in town until they come for it."""

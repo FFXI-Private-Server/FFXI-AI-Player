@@ -47,6 +47,7 @@ class Trip:
         self.to_ask, self.next_at = [], 0.0   # players still to be asked, one after another
         self.option = self.options = None   # what to do next, see goals.py
         self.idea = None                # a person's suggestion, see party.py
+        self.person = None              # who suggested or ordered it
         self.votes = {asker: True}
         self.item = None                # what the asker needs
         self.save_for = save_for        # (player, item): the vote is about saving up, not a trip

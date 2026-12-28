@@ -5,6 +5,7 @@ Small models are bad at staying in character and choosing an action at the same 
 import re
 
 INTENTS = {
+    "others": "asks what another player has, wears or can do, or their gil, level, job, health or whereabouts",
     "talk": "anything else: greetings, questions, opinions, jokes, asking for gil or items",
     "hunt": "wants the party to go to, or hunt in, another place",
     "shop": "wants the party to go shopping, buy gear or spells, or sell things",
@@ -16,6 +17,11 @@ INTENTS = {
     "leave": "wants the AI player to leave the party",
 }
 EXAMPLES = [
+    ("how much gil does Tarun have?", "others", "none"),
+    ("what is Tarun wearing", "others", "none"),
+    ("how much gil do you have?", "talk", "none"),
+    ("where is Miko right now", "others", "none"),
+    ("where can i buy a sword", "talk", "none"),
     ("hello there", "talk", "none"),
     ("shouldnt you be in Jugner Forest by now?", "hunt", "other"),
     ("is it dangerous over there?", "talk", "none"),
@@ -40,6 +46,23 @@ EXAMPLES = [
 
 WHERE = re.compile(r"<pos>|\bpos\b|\bwya\b|\bwhere\s*(are|r|re)?\s*(you|u|ya|yall|y'all)\b(?!.*\b(going|headed|heading|from|get|got|buy|find)\b)|"
                    r"\b(your|ur|you)\b.*\b(position|location|coord\w*|grid|square)\b", re.I)
+
+
+STATS = re.compile(r"\b(gil|money|rich|poor|gear|wear\w*|equip\w*|weapon|armou?r|level|lvl|jobs?|inventory|bags?|items?|stats?|hp|mp|health|spells?|exp|"
+                   r"where|location|pos|position)\b|\b(what|how much|how many)\b.*\b(have|has|got|own|carry\w*)\b", re.I)
+
+
+def really_others(text):
+    """The model likes to call questions about the AI player itself "others"; this checks its answer."""
+    text = re.sub(r"\b(do|did|can|could|would|will|have) (you|u) (know|tell|see|find out|say|check|heard?|guess)\b", "", text, flags=re.I)
+    return bool(STATS.search(text) and not re.search(r"\b(you|your|yours|yourself|u|ur|i|my|we|our)\b", text, re.I))
+
+
+def about_others(text, me, names):
+    """Does the text ask about the belongings, stats or whereabouts of one of these characters?"""
+    said = {w.lower().removesuffix("'s") for w in re.findall(r"[A-Za-z']+", text)}
+    known = {n.lower() for n in names} - {me.lower()}
+    return bool(STATS.search(text) and (said & known or any(w + "s" in said for w in known if len(w) > 3)))
 
 
 def question(text, before, zones):

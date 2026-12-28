@@ -132,7 +132,8 @@ class Shopping:
     def _team(self):
         """The players in the leader's party."""
         me = self.leader.me
-        return [p for p in self.team if p.free and (p is self.leader or p.me.id in me.party)]
+        away = self.crew.away
+        return [p for p in self.team if p.free and p is not away and (p is self.leader or p.me.id in me.party)]
 
     def _team_plan(self, only_gil=False):
         """{player name: [items]}: what the party's pooled gil should buy, most important first."""
@@ -255,6 +256,8 @@ class Shopping:
         if crew.goal and crew.goal[0] == self.name and crew.goal[1] not in [i for _, i, _ in self._wants()]:
             log.info("the party doesn't need to save any more")
             crew.goal = None
+        if self._go_alone(now):
+            return
         found = self._need()
         if not found:
             return
@@ -265,6 +268,62 @@ class Shopping:
         crew.trip.item = item
         self._say_to_party(now, words, must)
         self._open_vote(now, crew.trip, [p for p in self._team() if p is not self])
+
+    # ---- shopping alone ----
+
+    def _alone(self):
+        """True while this player is on its way to a shop by itself."""
+        return bool(self.team and self.crew.errand and self.crew.errand.going and self.crew.away is self)
+
+    def _go_alone(self, now):
+        """One player of a full party may go shopping alone, if it can pay and the others can fight on without it."""
+        crew, me = self.crew, self.me
+        team = self._team()
+        if crew.away or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
+            return False
+        if crew.goal and crew.goal[0] != self.name:
+            return False                # everyone's gil is spoken for
+        from .party import can_fight_on
+        if not can_fight_on([(p.me.job, p.me.spells) for p in team if p is not self]):
+            return False
+        # Prices differ a little with how the nation ranks
+        item = next((i for worth, i, _ in self._wants() if worth >= WORTH_A_TRIP and self.shops["sold"][i] * 1.1 + 2 <= me.gil and self._best_shop(i)), None)
+        if not item:
+            return False
+        name = self.shops["names"].get(item)
+        shop = next(s for s in self.shops["shops"] if s["key"] == self._best_shop(item))
+        errand = Trip(self.name, f"needs a {name}", now)
+        errand.item, errand.plan, errand.stop, errand.going = item, {self.name: [item]}, shop, True
+        crew.errand = errand
+        log.info("goes shopping alone for a %s at %s", name, shop["name"])
+        self._say_to_party(now, f"I have enough gil for a {name}, so I'm going to {shop['name']}'s shop on my own. You can fight on without me, and I'll come back right after.",
+                           (name,), turns=1, urgency=1)
+        return True
+
+    def _run_errand(self, now):
+        """Walks to the shop. _shop does the buying, and marks it as done."""
+        errand = self.crew.errand
+        if self.name in errand.done:
+            errand.going = False        # from here on it follows the leader again
+            got = errand.item in self.me.items.values() or self.shops["scrolls"].get(errand.item) in self.me.spells
+            log.info("done shopping alone, %s", "got it" if got else "without it")
+            self._say_to_party(now, "I'm done shopping and on my way back to you." if got else "I couldn't get it after all. I'm on my way back to you.", ("back",))
+            return
+        if self.nav_zone != errand.stop["zone"]:
+            self._travel(errand.stop["zone"])
+        elif not errand.stop_since:
+            if distance(self.me.pos, errand.stop["pos"]) < 6:
+                errand.stop_since = now
+            else:
+                self._go(errand.stop["pos"])
+
+    def _back_from_errand(self, now):
+        """The leader's job: the errand is over once the player is back with the party."""
+        crew = self.crew
+        p = crew.away
+        if p and not crew.errand.going and p.me.zone == self.me.zone and distance(p.me.pos, self.me.pos) < 25:
+            log.info("%s is back", p.name)
+            crew.errand, crew.next_errand = None, now + 60
 
     def _open_vote(self, now, trip, voters):
         """Everyone gets asked in turn, so they can react to each other. The leader is last, knowing how the others feel."""
@@ -293,7 +352,7 @@ class Shopping:
         facts = f"You could buy {', '.join(mine[:3])} there yourself." if mine else "You don't need anything from the shops yourself right now."
         if trip.idea:
             facts = self._idea_facts(trip)
-        self.brain.ask(self.answers, ("vote", trip), self._persona(), self._party_history() + [{"role": "user", "content":
+        self.brain.ask(self.answers, ("vote", trip), self._persona(to_party=True), self._party_history() + [{"role": "user", "content":
             f"({'' if trip.idea else trip.asker + ' says to the party: '}\"{trip.reason}\" {self._not_for_me(trip)}{facts} The party's goal is levelling. "
             + ("" if trip.idea else "Better gear and spells make that faster and safer, and you share your gil with each other. ") + "Afterwards you all go back to levelling. "
             "'say' is what you tell the party: whether you are for or against it, and why, as one short line. React to what the others said if you like, but don't repeat them. 'vote' is yes or no, and has to match what you said.)"}], VOTE, 1)
@@ -395,7 +454,7 @@ class Shopping:
 
     def _shop(self, now):
         """At the trip's current stop: walk up, talk, sell, buy. True while busy with that."""
-        trip = self.crew.trip if self.team else None
+        trip = self.crew.errand if self._alone() else self.crew.trip if self.team else None
         if not trip or not trip.stop or not trip.stop_since or self.name in trip.done or self.nav_zone != trip.stop["zone"]:
             self.counter, self.shop_tries = None, 0
             return False
@@ -443,11 +502,12 @@ class Shopping:
                 self.send(0x083, struct.pack("<IHHB3x", 1, 0, index, 0))
                 self._remember(f"bought a {self.shops['names'].get(item, item)} for {price} gil")
                 self.counts["bought"] += 1
-                self._react(now, f"You just bought the {self.shops['names'].get(item)} you wanted. Be glad, and thank the others if they chipped in.", 0.7)
+                if trip is self.crew.trip:
+                    self._react(now, f"You just bought the {self.shops['names'].get(item)} you wanted. Be glad, and thank the others if they chipped in.", 0.7)
                 trip.short.pop(self.name, None)
                 self.shop_at = now + 2
                 return True
-        if mine and now - trip.stop_since < 90:
+        if mine and trip is self.crew.trip and now - trip.stop_since < 90:
             trip.short[self.name] = self.counter[mine[0]][1] - me.gil
             return True                 # waiting for the others to chip in
         trip.short.pop(self.name, None)

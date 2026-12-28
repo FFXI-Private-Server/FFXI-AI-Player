@@ -20,6 +20,10 @@ class Rules(unittest.TestCase):
     def allowed(self, kind, body, **known):
         check_allowed(kind, body, ME, **KNOWN, **known)
 
+    def test_people_are_never_checked(self):
+        self.allowed(0x0DD, struct.pack("<IIB3x", 17719354, 5, 0))
+        self.refused(0x0DD, struct.pack("<IIB3x", PERSON, 5, 0))
+
     def test_gil_only_goes_to_other_ai_players(self):
         gil = struct.pack("<IHBB", 50, 0xFFFF, 0, 0)
         self.allowed(0x032, struct.pack("<IHH", FRIEND, 1, 0))

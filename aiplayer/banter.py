@@ -26,7 +26,7 @@ class Banter:
     def _party_history(self):
         """The recent party chat as this player saw it."""
         lines = []
-        for _, who, channel, words in list(self.talk)[-10:]:
+        for _, who, channel, words, _ in list(self.talk)[-10:]:
             if channel == PARTY:
                 lines.append({"role": "assistant" if who == self.name else "user", "content": words if who == self.name else f"{who}: {words}"})
         return lines[-6:]
@@ -34,7 +34,7 @@ class Banter:
     def _say_to_party(self, now, meaning, must=(), turns=0, fallback=None, urgency=1):
         """Has the model put `meaning` in this player's own words. `must` are names or numbers that have to survive."""
         fallback = fallback or meaning
-        asked = self.brain.ask(self.answers, ("party line", fallback, must, turns), self._persona(), self._party_history() + [{"role": "user", "content":
+        asked = self.brain.ask(self.answers, ("party line", fallback, must, turns), self._persona(to_party=True), self._party_history() + [{"role": "user", "content":
             f"(Say this to your party in your own words, as one short line of chat: {meaning}"
             + (f" Keep these exactly: {', '.join(must)}." if must else "") + ")"}], SAY, urgency)
         if not asked and must:
@@ -45,7 +45,7 @@ class Banter:
         if must and not all(m.lower() in words.lower() for m in must):
             words = fallback
         # Small models like to repeat themselves
-        if words and any(who == self.name and said == words for _, who, _, said in self.talk) and not must:
+        if words and any(who == self.name and said == words for _, who, _, said, _ in self.talk) and not must:
             return
         if words:
             self.talk_turns = turns
@@ -53,7 +53,7 @@ class Banter:
 
     def _heard(self, now, sender, text):
         """A teammate's party line, for the history."""
-        self.talk.append((now, sender, PARTY, text))
+        self.talk.append((now, sender, PARTY, text, None))
 
     def _pass_on(self, now, words):
         """After speaking to the party: maybe one teammate answers."""
@@ -78,11 +78,11 @@ class Banter:
             other._small_talk(now)
 
     def _answer_teammate(self, who, words, turns):
-        self.brain.ask(self.answers, ("party line", "", (), turns), self._persona(), self._party_history() + [{"role": "user", "content":
+        self.brain.ask(self.answers, ("party line", "", (), turns), self._persona(to_party=True), self._party_history() + [{"role": "user", "content":
             f"(Answer {who}, who just said to the party: \"{words}\". One short line, and don't repeat what was said.)"}], SAY, 2)
 
     def _small_talk(self, now):
-        self.brain.ask(self.answers, ("party line", "", (), random.randint(1, 3)), self._persona(), self._party_history() + [{"role": "user", "content":
+        self.brain.ask(self.answers, ("party line", "", (), random.randint(1, 3)), self._persona(to_party=True), self._party_history() + [{"role": "user", "content":
             f"(It's quiet. Say one short line to your party about {random.choice(TOPICS)}.)"}], SAY, 2)
 
     def _react(self, now, what, chance=1.0):

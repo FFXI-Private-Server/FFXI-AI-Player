@@ -19,6 +19,8 @@ The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each gr
 
 - The leader picks monsters that suit the lowest level in the party; everyone helps, the mages heal and cast, and they rest between fights.
 - Anyone who needs a spell or better gear tells the party. They vote: the majority wins, and on a tie the leader decides. If they agree, they walk to town, sell their loot to the shops, pool their gil, buy what is needed and go back to leveling.
+- In a full party of six, one player at a time may go shopping alone: it needs enough gil of its own, and those who stay must include a tank, a healer
+  and someone who deals damage. Otherwise the whole party decides, as above.
 - If a spell costs more than they have together, they can agree to save for it, and hunt what pays best until then.
 - Votes happen in chat: each says yes or no and why, one after another, the leader last.
 - If a person suggests something ("shouldn't you hunt in East Ronfaure?"), the AI player tells them it passed that on to the leader, by name.
@@ -36,7 +38,9 @@ The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each gr
 ## What they can never do
 
 `aiplayer/net.py` has the full list of what may be sent to the game; everything else is refused. They can't trade with, sell to, mail or drop
-anything for people. Gil trades only work between the AI players, checked by character number. Chat can never be a `!` command. They have no GM powers.
+anything for people. Gil trades only work between the AI players, checked by character number. Chat can never be a `!` command.
+They never tell people what another player has, wears or is doing: the model isn't given it, and they can't use "check" on people. They know the level, job and gil
+of the other AI players in their own party, for talk among themselves only. They have no GM powers.
 `tests/` checks these rules.
 
 ## Running

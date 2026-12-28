@@ -7,6 +7,7 @@ party and hunts by itself until someone invites it.
 When a person tells one of them what the party should do, it passes that on, everyone votes, the
 leader breaks a tie, and the person hears the outcome.
 """
+import itertools
 import logging
 import random
 import re
@@ -25,6 +26,19 @@ JOB_WORDS = {1: r"war|warrior|tank", 2: r"mnk|monk", 3: r"whm|white mage|healer|
 
 
 PARTY_SIZE = 6
+ERRAND_TIME = 20 * 60
+WAR, WHM, RDM, PLD, BRD, NIN = 1, 3, 5, 7, 10, 13
+CURES = {1, 2, 3, 4, 5, 6}              # Cure to Cure VI
+
+
+def can_fight_on(players):
+    """Whether these (job, known spells) include a tank, a healer and someone who deals damage: three different players."""
+    def roles(job, spells):
+        yield "tank" if job in (WAR, PLD, NIN) else ""
+        yield "healer" if job in (WHM, RDM) and CURES & set(spells) else ""
+        yield "damage" if job not in (WHM, RDM, PLD, BRD) else ""
+    able = [set(roles(*p)) for p in players]
+    return any("tank" in a and "healer" in b and "damage" in c for a, b, c in itertools.permutations(able, 3))
 
 
 def answer_invite(kind, name, ai_names, crew_names, in_party, helping, near, open_to_people=True):
@@ -50,6 +64,8 @@ class Crew:
             raise ValueError(f"A group can have {PARTY_SIZE} players at most, not {len(players)}: {', '.join(p.name for p in players)}")
         self.players, self.first_leader = players, first_leader
         self.trip = None                # the open question or shopping trip
+        self.errand = None              # the trip of one player who went shopping alone
+        self.next_errand = 0.0
         self.goal = None                # (player, item) they are saving for
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
         self.wins, self.waiting_since = 0, None
@@ -57,6 +73,18 @@ class Crew:
         self.offered = {}               # people who were offered help -> when
         for p in players:
             p.crew = self
+
+    @property
+    def away(self):
+        """The one player who is off shopping alone, or None."""
+        if not self.errand:
+            return None
+        p = next((p for p in self.players if p.name == self.errand.asker), None)
+        # Between two zones it isn't "free" for a moment, but still on its way
+        if not p or not p.online or p.helping or p is self.leader or time.monotonic() - self.errand.asked > ERRAND_TIME:
+            self.errand = None
+            return None
+        return p
 
     @property
     def leader(self):
@@ -80,9 +108,13 @@ class Partying:
     leave_at = report = offer = far_since = None
 
     @property
+    def online(self):
+        return bool(self.me and self.net and not self.net.closed)
+
+    @property
     def free(self):
         """Online and not off helping a person."""
-        return bool(self.me and self.net.entered and not self.net.closed and not self.helping)
+        return bool(self.online and self.net.entered and not self.helping)
 
     @property
     def team(self):
@@ -268,7 +300,7 @@ class Partying:
             self._tell(now, person, meaning, must, channel)
         if self.offer:
             (name, text), self.offer = self.offer, None
-            self.talk.append((now, name, TELL, text))
+            self.talk.append((now, name, TELL, text, self.name))
             self._tell(now, name, f"I saw you're looking for a party. I'm a level {self.me.level} {self.job_name()}. Do you want me to join you?", (str(self.me.level),))
 
     def _hunting_zones(self):

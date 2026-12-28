@@ -1,12 +1,13 @@
 import sys
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aiplayer.shopping import Shopping, decide
 from aiplayer.atlas import Atlas, grid
-from aiplayer.intent import INTENTS, WHERE, place, question
-from aiplayer.party import NEEDS_PARTY, Crew, answer_invite
+from aiplayer.intent import INTENTS, WHERE, about_others, place, question, really_others
+from aiplayer.party import NEEDS_PARTY, Crew, answer_invite, can_fight_on
 
 
 class Votes(unittest.TestCase):
@@ -95,6 +96,52 @@ class Wanting(unittest.TestCase):
     def test_a_red_mage_needs_it_from_level_3(self):
         self.assertEqual(self.wants(5, 2), [])
         self.assertEqual(self.wants(5, 3), [4609])
+
+
+class ShoppingAlone(unittest.TestCase):
+    WAR, MNK, WHM, BLM, RDM, THF = (1, ()), (2, ()), (3, {1}), (4, {159}), (5, {23}), (6, ())
+
+    def test_who_can_be_spared(self):
+        party = [self.WAR, self.MNK, self.WHM, self.BLM, self.RDM, self.THF]
+        spared = lambda out: can_fight_on([p for p in party if p is not out])
+        for out in (self.MNK, self.BLM, self.RDM, self.THF):
+            self.assertTrue(spared(out))
+        self.assertFalse(spared(self.WAR))      # the only tank
+        self.assertFalse(spared(self.WHM))      # the red mage doesn't know Cure yet
+        party[4] = (5, {1, 23})
+        self.assertTrue(spared(self.WHM))
+
+    def test_changing_zones_does_not_end_the_errand(self):
+        from aiplayer.party import Partying
+        def player(name, entered=True, closed=False):
+            p = type("P", (Partying,), {})()
+            p.name, p.net = name, type("N", (), dict(entered=entered, closed=closed))()
+            p.me = type("M", (), dict(id=1, party={}))()
+            return p
+        crew = Crew([player("L"), player("a", entered=False)])
+        crew.errand = type("T", (), dict(asker="a", asked=time.monotonic()))()
+        self.assertEqual(crew.away.name, "a")
+        crew.players[1].net.closed = True
+        self.assertIsNone(crew.away)
+
+    def test_three_different_players(self):
+        self.assertFalse(can_fight_on([self.WAR, self.WHM]))
+        self.assertTrue(can_fight_on([self.WAR, self.WHM, self.WAR]))
+
+
+class Privacy(unittest.TestCase):
+    def test_the_models_answer_is_checked(self):
+        for text in ("what weapon is Dravek using", "do you know what Dravek has", "what level is Dravek"):
+            self.assertTrue(really_others(text), text)
+        for text in ("what level are you?", "how much gil do you have", "whos the leader of your party", "lfg need whm"):
+            self.assertFalse(really_others(text), text)
+
+    def test_questions_about_others(self):
+        names = {"Kbtaru", "AIbert", "AIlana"}
+        for text in ("how much gil does kbtaru have", "what is AIbert's level?", "where is Kbtaru", "what does Kbtaru have", "whats kbtarus gear"):
+            self.assertTrue(about_others(text, "AIlana", names), text)
+        for text in ("AIlana how much gil do you have", "what level are you?", "is AIbert your leader?", "tell AIbert to hunt in the dunes"):
+            self.assertFalse(about_others(text, "AIlana", names), text)
 
 
 class Positions(unittest.TestCase):

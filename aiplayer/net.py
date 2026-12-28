@@ -34,6 +34,9 @@ TRADE_START, TRADE_ACCEPT = 0, 2
 TRADE_CANCEL = (0x033, struct.pack("<IHH", 1, 0, 0))
 
 
+FIRST_MONSTER = 0x1000000                # characters have lower numbers than monsters and shopkeepers
+
+
 class LoginError(Exception):
     pass
 
@@ -61,6 +64,8 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         raise Refused(f"action {struct.unpack_from('<H', body, 6)[0]:#x} is never sent")
     if kind == 0x01A and struct.unpack_from("<H", body, 6)[0] == TALK and struct.unpack_from("<I", body)[0] not in vendors:
         raise Refused("only shopkeepers are talked to")
+    if kind == 0x0DD and struct.unpack_from("<I", body)[0] < FIRST_MONSTER:
+        raise Refused("only monsters are checked: checking a person would show their gear")
     if kind == 0x037 and struct.unpack_from("<I", body)[0] != char_id:
         raise Refused("items are never used on anyone else")
     if kind in (0x0B5, 0x0B6):

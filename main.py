@@ -11,6 +11,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from aiplayer import drops
 from aiplayer.atlas import Atlas, Whereabouts
 from aiplayer.brain import Brain
 from aiplayer.crypto import Tables
@@ -70,6 +71,7 @@ def main():
     tables, brain = Tables(server), Brain(config["ollama_url"], config["model"])
     catalogue = (HERE / "catalogue.json").read_text()
     players = []
+    drops.load()
     config["atlas"], config["whereabouts"] = Atlas(server), Whereabouts(config.pop("db_user", None), config.pop("db_password", None))
     config["seekers"] = Seekers(config["whereabouts"])
     world = World(server, None)

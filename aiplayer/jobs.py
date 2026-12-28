@@ -33,6 +33,7 @@ SWITCH = re.compile(rf"\b(?:switch|change|swap)\b.*?\b({ANY})\b|\b(?:go|come|be|
 ASKS = re.compile(rf"\b(what|which|any|other|another|different|have|got|all)\b.*\bjobs?\b|\b(do|can|could) (you|u) (have|play|got|be)\b.*\b({ANY})\b|\b(change|switch|swap) (your |ur )?jobs?\b|"
                   rf"\b(you|u) (have|got) (a |an |any )?({ANY})\b", re.I)
 LEVELS = re.compile(r"\b(what|which|all|list|tell)\b.*\b(your|ur)\b.*\b(levels|lvls)\b", re.I)
+OF_LEVEL = re.compile(r"\b(?:change|switch|swap|go|be|come|use|play|get)\b.{0,25}\bl(?:v|vl|evel|evle|evl|vel)\.? ?(\d{1,2})\b(?! ?(?:zone|area|mob|monster|camp|spell|yag|gob|orc))", re.I)
 NOT = re.compile(r"\b(don'?t|do not|never|not)\b", re.I)
 
 
@@ -56,6 +57,12 @@ def job_pick(text, offered=False):
         named = {job_named(w) for w in re.findall(rf"\b(?:{ANY})\b", text, re.I)}
         return named.pop() if len(named) == 1 else None
     return None
+
+
+def level_pick(text):
+    """The level of the job it should change to: "change to a level 1 job". None if they didn't say that."""
+    found = None if NOT.search(text) else OF_LEVEL.search(text)
+    return int(found[1]) if found else None
 
 
 def asks_jobs(text):
@@ -117,9 +124,13 @@ class Jobs:
             if (home and (slug not in self.c["zones"] or not places[0][0])) or slug not in self.world.reach(self.c["home"]):
                 continue
             way = self.world.way(self.nav_zone, slug, self.me.pos) if self.nav_zone else None
-            if way is not None and (best is None or len(way) < best[0]):
-                best = (len(way), dict(zone=slug, tag=places[0][0], pos=places[0][1]))
-        return best
+            if way is None:
+                continue
+            # A zone full of monsters far above its level is worth a detour
+            risky = sum(self.world.levels(line[2])[0] > self.me.level + 4 for line in way)
+            if best is None or (len(way) + 5 * risky) < best[0]:
+                best = (len(way) + 5 * risky, len(way), dict(zone=slug, tag=places[0][0], pos=places[0][1]))
+        return best and best[1:]
 
     # ---- doing it ----
 
@@ -236,6 +247,16 @@ class Jobs:
         words = "I have " + ", ".join(parts) if parts else "I have no job above level 1"
         return words + (f". At level 1: {', '.join(new)}" if new else ""), (*parts, *([f"at level 1: {', '.join(new)}"] if new else []))
 
+    def _job_of_level(self, text):
+        """Its job closest to the level they want. Of several, one that nobody else in the party is."""
+        level = level_pick(text)
+        if level is None:
+            return None
+        me = self.me
+        taken = {p.me.job for p in self.everyone if p is not self and p.me and p.me.id in me.party} | {m.job for m in me.party_others}
+        mine = [j for j in STARTING if me.jobs_unlocked >> j & 1]
+        return min(mine, key=lambda j: (abs(me.jobs.get(j, 1) - level), j in taken, j), default=None)
+
     def _talk_jobs(self, now, channel, sender, pick):
         """Somebody asks which jobs it has, or picks one."""
         self.talking_to[sender] = now
@@ -263,7 +284,7 @@ class Jobs:
             self.helping["job"], self.job_later, self.job_tries, self.path = pick, 0.0, 0, []
             where = self.world.title(self.job_place["zone"])
             log.info("%s wants it to be a %s", sender, name)
-            return self._tell(now, sender, f"OK, I'll change to {name}, level {level}, in {where}{f', {far} zones away' if far > 1 else ''}. I'll come right back to you.", (name, str(level), where), channel)
+            return self._tell(now, sender, f"OK, I'll change to {name}, level {level}, in {where}{f', {far} zones away' if far > 1 else ''}. I'll come right back to you.", None, channel)
         if (boss or guest) and self.team:
             self.told_job, self.told_by, self.job_later = pick, sender if guest else None, 0.0
             return self._tell(now, sender, f"Yes, I'll change to {name}, level {level}, and come back to the party.", (name, str(level)), channel)

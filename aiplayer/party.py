@@ -125,7 +125,7 @@ class Partying:
 
     crew = None
     helping = None                      # {"name", "since", "joined", "alone"}: the person it plays with
-    seeking = False
+    seeking = None                      # the looking-for-party flag; None: not known, so it gets sent
     unpartied_since = apart_since = lone_since = None
     everyone = ()                       # all AI players, of every group
     leave_at = report = offer = far_since = None
@@ -235,7 +235,7 @@ class Partying:
                 self.lone_since = None
         else:
             self.lone_since = None
-        self.unpartied_since = None if me.party_others else self.unpartied_since or now
+        self.unpartied_since = None if me.party_others or me.in_party else self.unpartied_since or now
         seeking = bool(self.unpartied_since and now - self.unpartied_since > 20)
         if seeking != self.seeking:
             self.seeking = seeking

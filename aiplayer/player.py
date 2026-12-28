@@ -32,6 +32,7 @@ TICK = 0.35
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
 # Message numbers, from the server's data/enums/msg_basic.yaml
 DEFEATS, EXP, LEVEL_UP, EXP_CHAIN, FELL, BEATEN_BY = 6, 8, 9, 253, 20, 97
+TOO_FAR = {4, 78}
 CANT_FIGHT = {4, 5, 12, 78, 198, 446}
 CHECKS, IMPOSSIBLE = range(170, 179), 249
 TOO_WEAK, EVEN_MATCH, TOUGH, VERY_TOUGH = 64, 68, 69, 70
@@ -50,6 +51,7 @@ FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{
 
 
 class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
+    hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
     def __init__(self, config, tables, world, brain, shops):
@@ -82,7 +84,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.path, self.exit = [], None
         self.target = None
         self.fight_started = self.last_hit = self.last_attack = 0.0
-        self.checked, self.skip = {}, {}
+        self.checked, self.skip, self.hands_off = {}, {}, {}
         self.ready_at = self.leaving_at = self.busy_until = 0.0
         self.resting = False
         self.last_cast = self.casting_until = 0.0
@@ -188,6 +190,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     def on_zoned(self, now):
         me = self.me
         self._reset()
+        self.seeking = None             # sent again in every zone, so that it can't get stuck
         self.ready_at = now + 3.0
         self.counts["zones"] += 1
         slug = self.world.slugs.get(me.zone)
@@ -237,8 +240,10 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         elif number == BEATEN_BY and target == me.id:
             self._remember(f"was knocked out by a {self._monster(actor)}")
             self._react(now, f"You were just knocked out by a {self._monster(actor)} and will come back from the home point.")
+        elif number in TOO_FAR and self.target and target == self.target.id and me.status != ENGAGED and now - self.fight_started < 20:
+            pass                        # it is still walking up to it
         elif number in CANT_FIGHT and self.target and target == self.target.id and me.status != ENGAGED:
-            self.skip[self.target.id] = now + 60
+            self.skip[self.target.id] = self.hands_off[self.target.id] = now + 60
             self._fight_over()
 
     def on_invite(self, now, id, party_kind, name):
@@ -318,7 +323,9 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
                 self.talking_to[sender] = now
                 self._tell(now, sender, *self._bring_others(now, sender), channel)
             return
-        pick = job_pick(text, now - self.jobs_offered.get(sender, -999) < OFFER_LASTS)
+        if (self._with(sender) or self._guest(sender)) and self._attack_as_told(now, channel, sender, text):
+            return
+        pick = job_pick(text, now - self.jobs_offered.get(sender, -999) < OFFER_LASTS) or self._job_of_level(text)
         if pick or asks_jobs(text):
             return self._talk_jobs(now, channel, sender, pick)
         if WHERE.search(text):
@@ -738,7 +745,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         for e in self.me.entities.values():
             if e.player and e.id in members and e.status == ENGAGED and e.target and distance(e.pos, self.me.pos) < 30:
                 for m in self.me.entities.values():
-                    if m.index == e.target and not m.player and m.hpp > 0 and (m.id in self.world.monsters(self.nav_zone) or m.id in self.world.notorious(self.nav_zone)):
+                    if m.index == e.target and not m.player and m.hpp > 0 and self.hands_off.get(m.id, 0) < time.monotonic() and (m.id in self.world.monsters(self.nav_zone) or m.id in self.world.notorious(self.nav_zone)):
                         return m
         return None
 

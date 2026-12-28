@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aiplayer.company import BRING
 from aiplayer.player import JOIN_US
 from aiplayer.guests import Guests, Seekers, makes_room, said_yes, sync_target
+from aiplayer.jobs import level_pick
 from aiplayer.party import Crew, Partying
 
 TEAM = [("AIa", 1), ("AIb", 3), ("AIc", 2), ("AId", 5), ("AIe", 6), ("AIf", 4)]
@@ -65,6 +66,27 @@ class Sync(unittest.TestCase):
         self.assertIsNone(sync_target([("Bob", 30)], [14, 15]))     # a sync can't raise anyone
         self.assertIsNone(sync_target([("Bob", 0)], [14, 15]))      # anonymous
         self.assertIsNone(sync_target([], [14]))
+
+
+class Alone(unittest.TestCase):
+    def test_where_to_farm(self):
+        def ground(level):
+            p = P(1, "AIa", 3, None, None)
+            p.me.level, p.c["hunting"] = level, [[6, "forest"], [13, "plateau"], [75, "dunes"]]
+            p.world = NS(calm=lambda slug, top: top >= {"forest": 6, "plateau": 12, "dunes": 22}[slug])
+            return p._solo_ground()
+        self.assertEqual([ground(n) for n in (1, 10, 13, 22, 25)], ["forest", "forest", "plateau", "plateau", "dunes"])
+
+
+class LevelOfJob(unittest.TestCase):
+    def test_asked_for(self):
+        for text in ("can you change to a levle 1", "change to level 1 job", "switch to a lvl 1", "go lv1"):
+            self.assertEqual(level_pick(text), 1, text)
+        self.assertEqual(level_pick("change to your level 10 job"), 10)
+
+    def test_not_asked_for(self):
+        for text in ("i am level 1", "go to a level 10 zone", "lets level up", "don't change to level 1", "let's go kill level 5 mobs"):
+            self.assertIsNone(level_pick(text), text)
 
 
 class Flags(unittest.TestCase):
@@ -175,6 +197,19 @@ class Joining(unittest.TestCase):
         self.assertNotIn(0x06F, loner.sent)
         loner._keep_company(self.now + 9)
         self.assertIn(0x06F, loner.sent)
+        self.assertFalse(loner.seeking)
+
+    def test_seeking_only_without_a_party(self):
+        p = self.players[2]
+        p.me.in_party, p.me.party_others = False, []
+        p._keep_company(self.now)
+        p._keep_company(self.now + 21)
+        self.assertTrue(p.seeking)
+        self.party([1, 3])
+        p.me.in_party = True
+        p._keep_company(self.now + 22)
+        self.assertFalse(p.seeking)
+        self.assertEqual(p.sent.count(0x0DC), 3)                # off, on, off
 
     def test_only_those_who_were_asked(self):
         self.assertFalse(self.boss._answered(self.now, "Eve", "yes", 3))

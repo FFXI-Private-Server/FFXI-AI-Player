@@ -37,6 +37,31 @@ class Company:
         self.busy_until = self.no_way_until = 0.0
         self.following = None if kind else self._person()
 
+    def _attack_as_told(self, now, channel, sender, text):
+        """They named a monster that is right here: attacks it. True if so."""
+        if not self.nav_zone or "?" in text or len(text.split()) > 7 or re.search(r"\b(don'?t|not|no|avoid|careful|watch out|run)\b", text, re.I):
+            return False
+        near = sorted((sum((a - b) ** 2 for a, b in zip(e.pos, self.me.pos)), e.id) for e in self.me.entities.values()
+                      if not e.player and e.hpp > 0 and e.id in self.world.monsters(self.nav_zone) and re.search(rf"\b{re.escape(self._monster(e.id))}s?\b", text, re.I))
+        if not near or near[0][0] > 45 ** 2:
+            named = next((n for n in {self._monster(i) for i in self.world.monsters(self.nav_zone)} if re.search(rf"\b{re.escape(n)}s?\b", text, re.I)), None)
+            if not named or not re.search(r"\b(attack|kill|pull|fight|get|hit)\b", text, re.I):
+                return False
+            if self._speaks_first(text):
+                self.talking_to[sender] = now
+                self._tell(now, sender, f"I don't see a {named} around here.", (named,), channel)
+            return True
+        mob = self.me.entities[near[0][1]]
+        if self.target and re.search(rf"\b{re.escape(self._monster(self.target.id))}s?\b", text, re.I):
+            return True                 # on it already
+        log.info("%s wants the %s dead", sender, self._monster(mob.id))
+        self.hands_off.pop(mob.id, None)
+        self._engage(now, mob, f"{sender} said so")
+        if self._speaks_first(text):
+            self.talking_to[sender] = now
+            self._tell(now, sender, f"On it, attacking the {self._monster(mob.id)}!", (self._monster(mob.id),), channel)
+        return True
+
     def _bring_others(self, now, sender):
         """The person wants the rest of its group along. They come as far as there is room; the invites have to come from that party's leader."""
         room = 6 - len(self.me.party)

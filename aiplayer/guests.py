@@ -155,7 +155,7 @@ class Guests:
         if self.asking_for:
             (name, span), self.asking_for = self.asking_for, None
             here = self._where()
-            self._tell(now, name, f"I saw you're looking for a party. We're a party of AI players, {span}, at {here}. Do you want to join us?", (span, here, "join"))
+            self._tell(now, name, f"Hey, still looking for a party? We're {span} at {here}. Want to join?", (span, here, "join"))
 
     def _how_near(self, who):
         """(zones away, yalms away) for comparing. Yalms count only when it sees them."""
@@ -179,9 +179,8 @@ class Guests:
             return
         self.next_sync = now + 20
         names = {m.id: m.name for m in people if not m.zone or m.zone == me.zone}
-        # The levels of the AI players without a sync, and only those who are here
         team = [p for p in self.everyone if p.me and p.me.id in me.party and p.me.zone == me.zone]
-        who = sync_target([(names[m.id], m.level) for m in people if m.id in names], [p.me.jobs.get(p.me.job, p.me.level) for p in team])
+        who = sync_target([(names[m.id], m.level) for m in people if m.id in names], [p.me.level for p in team])
         if not who:
             return
         level = next(m.level for m in people if m.name == who)
@@ -201,11 +200,9 @@ class Guests:
     # ---- alone ----
 
     def _solo_ground(self):
-        """Where it can hunt by itself while a person has its place: monsters a few levels below it, close to home."""
-        level = self.me.level
-        if self.nav_zone and self.world.monsters(self.nav_zone) and self.world.calm(self.nav_zone, level - 1):
-            return self.nav_zone
-        return next((slug for top, slug in self.c["hunting"] if level - 3 <= top), self.c["hunting"][0][1])
+        """Where it can hunt by itself while a person has its place: the best zone where most monsters are below its level."""
+        zones = [slug for _, slug in self.c["hunting"]]
+        return next((slug for slug in reversed(zones) if self.world.calm(slug, self.me.level - 1)), zones[0])
 
     # ---- the answer ----
 
@@ -246,7 +243,7 @@ class Guests:
             leaving.path, leaving.following = [], None
         crew.guests[name] = {"id": who["id"], "job": who["job"], "out": out, "since": now, "invite_at": now + (7 if out else 1), "joined": False, "gone": None}
         room = f"{out} makes room for you. " if out else ""
-        self._tell(now, name, f"Great! {room}You'll get a party invite in a moment. We're at {here}.", tuple(filter(None, (out, "invite", here))), channel)
+        self._tell(now, name, f"Cool! {room}Invite coming in a sec, we're at {here}.", tuple(filter(None, (out, "invite", here))), channel)
 
     def _job_words(self, job):
         from .jobs import NAMES
@@ -263,7 +260,7 @@ class Guests:
         log.info("%s joined the party", name)
         self._remember(f"{name} joined the party")
         here = self._where()
-        self._say_to_party(now, f"Welcome {name}! We're at {here}. You're in charge: tell us where to go or what to do. We'll wait here for you.", (name, here), urgency=0)
+        self._say_to_party(now, f"Welcome {name}! We're at {here}, waiting for you. Where do you want to go?", (name, here), urgency=0)
 
     def _guest_left(self, now, name):
         crew = self.crew

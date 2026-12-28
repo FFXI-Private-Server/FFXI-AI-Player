@@ -13,7 +13,9 @@ where questions from people go first; each has its own personality, memory and c
 | Thief | AImee | AIvy | AIsha |
 | Black Mage | AIkoko | AIda | AIkuku |
 
-The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each group lives and hunts is under `[[groups]]`.
+The goal is level 25 for everyone (`goal_level` in `config.toml`). When a whole party is there, all six go home, change jobs together and start again from
+level 1, until everyone has all six starting jobs at 25. They always have six different jobs (`aiplayer/jobs.py`). Then the party does the support job quest
+for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst), and goes on with its first jobs and a support job. Where each group lives and hunts is under `[[groups]]`.
 
 ## What they do
 
@@ -30,6 +32,7 @@ The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each gr
   The party votes, and the person hears the result and who voted for and against.
 - The server owner (`owner` in `config.toml`) is obeyed without a vote: where to hunt, shopping, breaks, and which AI player gets the others' gil.
   A character with the owner's name counts only if it is on `owner_account`. Even the owner gets no gil or items.
+- With a person in charge there is no vote: they go where they're told, fight, wait, shop or take a break until told otherwise (`aiplayer/company.py`). Asked about other jobs, they list what they have, and change to the one the person picks at the nearest Moogle.
 - People come first: if someone asks for help or needs a party, an AI player leaves its own party to join them, and goes back afterwards.
   Without a party they turn on the looking-for-party flag and play alone until somebody invites them.
 - Each group is its own party of six at most. They never join alliances or each other's groups.

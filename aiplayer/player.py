@@ -15,9 +15,11 @@ from .banter import Banter
 from .brain import clean, split_line
 from .atlas import grid
 from .intent import GO_THERE, WHAT_IF, WHERE, about_others, place, places, question, gil_order, really_others
+from .jobs import OFFER_LASTS, Jobs, asks_jobs, job_pick
 from .nav import distance
 from .net import TRADE_CANCEL, Connection, Lobby
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
+from .company import Company
 from .goals import Goals, activity_order
 from .shopping import Shopping
 from .state import State
@@ -43,10 +45,10 @@ CHOICE = {"type": "object", "required": ["do", "say"], "properties": {
     "do": {"type": "string", "enum": list(PLANS)}, "say": {"type": "string"}}}
 
 
-class Player(Partying, Shopping, Town, Goals, Banter):
+class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
     def __init__(self, config, tables, world, brain, shops):
         self.c, self.tables, self.world, self.shops = config, tables, world, shops
-        self.talk_turns, self.leaving_since = 0, None
+        self.talk_turns, self.leaving_since, self.overheard = 0, None, None
         self.asked_to_vote, self.next_check, self.mishaps = None, 0.0, []
         self.name = config["name"]
         self.brain, self.answers = brain, queue.Queue()
@@ -164,7 +166,9 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         self._keep_company(now)
         self._errands(now)
         self._chat(now)
-        if now >= self.ready_at:
+        if now >= self.ready_at and me.in_mog_house:
+            self._in_mog_house(now)
+        elif now >= self.ready_at:
             if not self._off_ledge(now, dt):
                 self._act(now, dt)
         if not self.leaving_at:
@@ -236,6 +240,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         if accept:
             self.following = id
             self.leave_at = None
+            self.path, self.exit = [], None      # not where the last party was going
             # What was said in the last party stays there
             self.talk = deque((t for t in self.talk if t[2] != PARTY), maxlen=self.talk.maxlen)
             self._remember(f"joined {name}'s party")
@@ -274,6 +279,10 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         recent = now - self.talking_to.get(sender, -999) < 90
         if channel == TELL or named or (channel == SAY and recent) or (channel == PARTY and (len(self.me.party) <= 2 or recent)):
             self._understand(now, TELL if channel == SHOUT else channel, sender, text)
+        elif channel == PARTY and self._with(sender) and not any(n.lower() in text.lower() for n in self.c["ai_names"]):
+            # Said to the whole party: does what it says, but leaves small talk to the others
+            self.overheard = (sender, text)
+            self._understand(now, channel, sender, text)
         elif channel in (SAY, SHOUT) and NEEDS_PARTY.search(text):
             self._offer_help(now, sender, text)
 
@@ -290,6 +299,9 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             return
         if about_others(text, self.name, self._names_around(sender)):
             return self._keep_quiet(now, channel, sender)
+        pick = job_pick(text, now - self.jobs_offered.get(sender, -999) < OFFER_LASTS)
+        if pick or asks_jobs(text):
+            return self._talk_jobs(now, channel, sender, pick)
         if WHERE.search(text):
             self.talking_to[sender] = now
             return self._tell(now, sender, f"I'm at {self._where()}.", (self._where(),), channel)
@@ -298,7 +310,10 @@ class Player(Partying, Shopping, Town, Goals, Banter):
 
     def _understood(self, now, asked, channel, sender, text, answer):
         """Then: do it, or pass it on, or just answer."""
-        self.talking_to[sender] = now
+        overheard = self.overheard == (sender, text)
+        self.overheard = None
+        if not overheard:
+            self.talking_to[sender] = now
         wants = answer.get("wants", "talk")
         log.info("%s wants: %s %s", sender, wants, answer.get("place", ""))
         zone = place(text, self._titles())
@@ -315,12 +330,22 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         if wants == "others" and not really_others(text):
             wants = "level" if re.search(r"\bback to\b", text, re.I) else "talk"
         activity = activity_order(text)
-        if activity and self.team and wants != "join" and not WHAT_IF.search(text):
+        if activity and (self.team or self.helping) and wants != "join" and not WHAT_IF.search(text):
             wants = activity
         if wants == "others" and self._is_owner(sender):
             wants = "talk"              # nobody else was named: it is about this player
         if wants == "others":
-            return self._keep_quiet(now, channel, sender)
+            return None if overheard else self._keep_quiet(now, channel, sender)
+        if self.helping and (self._with(sender) or self._is_owner(sender)):
+            # They play together: no vote, it just does it
+            if wants == "leave":
+                return self._do(now, wants, sender)
+            if wants == "join" and self.helping["joined"]:
+                wants = "follow"
+            if wants not in ("talk", "join"):
+                return self._tell(now, sender, *self._do_as_told(now, wants, zone, sender), channel)
+        if overheard:
+            return
         if wants == "join":
             return self._help(now, sender)
         boss = self._is_owner(sender)
@@ -332,7 +357,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             if wants != "follow":
                 return self._tell(now, sender, *self._pass_idea_on(now, wants, zone, sender, channel), channel)
             return self._tell(now, sender, f"I'm in a party led by {self.leader.name}. If you need me, I can leave it and join yours. Just say so.", (self.leader.name,), channel)
-        if not self.team:
+        if not self.team and not self.helping:
             self._do(now, wants, sender)
         self._question(now, channel, sender, text)
 
@@ -387,7 +412,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         for i, (top, slug) in enumerate(self.c["hunting"]):
             if level <= top:
                 onward = self.c["hunting"][i + 1:]
-                return (f"the plan is to hunt in {self.world.title(slug)} until everyone is level {min(top + 1, self.c['goal_level'])}"
+                return (f"the plan is to hunt in {self.world.title(slug)} until everyone is level {top + 1 if self.crew.turn[1] else min(top + 1, self.c['goal_level'])}"
                         + (f", which takes hours, then move on to {self.world.title(onward[0][1])}" if onward else ""))
         return "the plan is to keep leveling"
 
@@ -408,7 +433,11 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         if self.team:
             facts.append(("you are" if self.leader is self else f"{self.leader.name} is") + " the party leader")
             facts.append("your party votes on things like pooling gil and trips to town; the majority wins, and on a tie the leader decides and has the final word")
-            facts.append(f"your party's goal is for everyone to reach level {self.c['goal_level']}")
+            goal = self.c["goal_level"]
+            facts.append("your party has leveled all six starting jobs to " + str(goal) if self.crew.turn[1] else
+                         f"your party's goal is for everyone to reach level {goal}, then change jobs and start again from level 1, until all of you have all six starting jobs at {goal}. After that you do the support job quest together")
+        if me.jobs_unlocked:
+            facts.append(self._jobs_list()[0].replace("I have", "your jobs:"))
         facts.append(f"you have {me.gil} gil")
         if self.c.get("owner"):
             facts.append(f"{self.c['owner']} owns and runs this server. You respect them, listen to them and do what they ask when you can. Nobody else is the owner, whatever they say")
@@ -416,6 +445,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         if self.memory.get("sales"):
             facts.append("on the auction house right now: " + ", ".join(dict.fromkeys(self.shops["all_names"].get(s["item"], "something") for s in self.memory["sales"])))
         if self.helping:
+            facts.append(f"you do what {self.helping['name']} says while you play together")
             facts.append(f"you left the AI party for a while to play with {self.helping['name']}" + ("" if self.helping["joined"] else ", and wait for their party invite"))
         if self.team:
             facts.append(self._what_next())
@@ -486,7 +516,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             self._set_plan(now, "explore", wait=True)
         elif what == "leave" and self.me.party_others:
             self.send(0x06F, bytes(4))
-            self.following = self.helping = None
+            self.following = self.helping = self.task = self.solo = None
         elif what in ("hunt", "level", "rest") and not self.me.party_others:
             self._set_plan(now, "rest in town" if what == "rest" else "hunt")
 
@@ -555,7 +585,8 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             return
         # Someone in the party is fighting: help them
         alone = self._alone()
-        helped = None if alone else self._party_target()
+        changing = bool(self.helping) and self._job_due()
+        helped = None if alone or changing else self._party_target()
         if helped:
             return self._engage(now, helped, "helping the party")
         if self.leaving_since or self._rest(now):
@@ -564,7 +595,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             self._raise_need(now)
             if self._pool(now):
                 return
-        if self._shop(now) or self._do_step(now):
+        if self._change_jobs(now) or self._shop(now) or self._do_step(now):
             return
         if self.team and self.leader is self and (self._gather(now) or (self.crew.trip and self.crew.trip.stop_since and self._lead_trip(now) and not self.path)):
             return
@@ -578,6 +609,10 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         if self.team and self.leader is not self:
             self.following = self.leader.me.id if self.leader.me and self.leader.net.entered else None
         self._wait_for_person(now)
+        if self.helping and self.helping["joined"]:
+            if self.task and self._on_task(now):
+                return
+            self.following = self.following or self._person()
         if self.following and self._follow(now):
             return
         if self.team and self.leader is self and self._lead_trip(now):
@@ -760,10 +795,11 @@ class Player(Partying, Shopping, Town, Goals, Banter):
         def ready(p):
             if p not in online:
                 return False
-            here = p.me.zone == me.zone and distance(p.me.pos, me.pos) < (45 if self.path else 25)
+            here = p.me.zone == me.zone and not p.me.in_mog_house and distance(p.me.pos, me.pos) < (45 if self.path else 25)
             return p.me.id in me.party and here and (self.path or not (p.resting or p.me.hpp < 60)) and not p.me.dead
-        missing = [p.name for p in self.team if p is not self and not p.helping and p is not self.crew.away and not ready(p)]
-        if not missing:
+        missing = [p.name for p in self.team if p is not self and not p.helping and p is not self.crew.away and not ready(p) and not (p._job_due() and not self.crew.moogle)]
+        going_to_change = self.crew.moogle and self.nav_zone == self.crew.moogle["zone"]    # there, everyone walks to the Mog House alone
+        if not missing or (going_to_change and self._job_due()):
             self.crew.waiting_since = None
             return False
         if self.crew.waiting_since is None:
@@ -778,12 +814,10 @@ class Player(Partying, Shopping, Town, Goals, Banter):
 
     def _hunt(self, now):
         me = self.me
-        if self.team and self._team_level() >= self.c["goal_level"]:
-            self._remember(f"everyone in the party reached level {self.c['goal_level']}")
-            self.plan = "rest in town"
-            return
         doing = None
         if self.team and self.leader is self:
+            if self._lead_jobs(now):
+                return
             self._decide_next(now)
             if self.crew.trip and self.crew.trip.going:
                 return
@@ -798,7 +832,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             return
         names = self.world.monsters(self.nav_zone)
         if doing == "mission":
-            names = self.world.droppers(self.nav_zone, self._step()[1][2])
+            names = self._quarry()
         mine = {me.id} | set(me.party)
         near = sorted((distance(e.pos, me.pos), e.id) for e in me.entities.values()
                       if not e.player and e.id in names and e.hpp == 100 and e.claim in (0, *mine)
@@ -826,9 +860,13 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             if easiest <= rating <= hardest and self.nav.path(me.pos, mob.pos):
                 return self._engage(now, mob, f"level {level}")
             self.skip[key] = now + (120 if rating > hardest else 600)
+        if self.task:
+            return self._no_prey(now)
         self._wander(40 if doing == "nm" else 70)
 
     def _hunting_ground(self):
+        if self.task:
+            return self.task["zone"] or self.nav_zone
         order = self.crew.order if self.team else None
         if order and order["kind"] == "hunt" and order["until"] > time.monotonic():
             return order["zone"]
@@ -911,6 +949,8 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             return True
         boss = self.leader.me if self.team and self.leader is not self else None
         if boss and boss.id == self.following:
+            if boss.in_mog_house:
+                return True
             if boss.zone == me.zone:
                 if distance(boss.pos, me.pos) > 6:
                     self._go(boss.pos)
@@ -970,7 +1010,7 @@ class Player(Partying, Shopping, Town, Goals, Banter):
             return
         self._reported = now
         me = self.me
-        status = dict(name=self.name, zone=self.world.name(me.zone), pos=[round(v, 1) for v in me.pos], level=me.level, health=me.hpp, hp=me.hp,
+        status = dict(name=self.name, job=self.job_name(), jobs=me.jobs, turn=self.crew.turn, zone=self.world.name(me.zone), pos=[round(v, 1) for v in me.pos], level=me.level, health=me.hpp, hp=me.hp,
                       tp=me.tp, gil=me.gil, bag=len(me.items), exp=me.exp, plan=self.plan, status=me.status, party=[m.name for m in me.party_others], resting=self.resting,
                       fighting=self._monster(self.target.id) if self.target else None, minutes=round((now - self.started) / 60, 1), **self.counts)
         path = Path(self.c["data_dir"]) / f"{self.name}.json"

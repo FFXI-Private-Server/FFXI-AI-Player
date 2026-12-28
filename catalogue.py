@@ -28,7 +28,7 @@ MAX_LEVEL = 30
 
 # People and things in the missions of aiplayer/goals.py. A third value is where to stand, if that isn't in the server's files
 PEOPLE = ["southern_san_doria/Ambrotien", "bastok_mines/Rashid", "zeruhn_mines/Makarim", "metalworks/Naji", "port_windurst/Janshura-Rashura",
-          "port_windurst/Hakkuru-Rinkuru", *[f"inner_horutoto_ruins/_5c{x}" for x in "5pqrstu"]]
+          "port_windurst/Hakkuru-Rinkuru", "selbina/Isacio", "mhaura/Vera", *[f"inner_horutoto_ruins/_5c{x}" for x in "5pqrstu"]]
 GUARDS = ["southern_san_doria/Aravoge_TK", "southern_san_doria/Arpevion_TK", "bastok_mines/Crying_Wind_IM", "bastok_markets/Rabid_Wolf_IM", "windurst_woods/Harara_WW"]
 
 

@@ -65,6 +65,10 @@ class State:
     mp_max: int = 0
     tp: int = 0
     job: int = 0
+    support: int = 0
+    jobs: dict = field(default_factory=dict)    # job -> level, for every job
+    jobs_unlocked: int = 0              # a bit for each job; bit 0 is having a support job at all
+    in_mog_house: bool = False
     level: int = 0
     exp: int = 0
     exp_next: int = 0
@@ -106,6 +110,7 @@ class State:
         self.pos = struct.unpack_from("<3f", d, 0x0C)
         self.hpp, self.status = d[0x1E], d[0x1F]
         self.zone, self.zone_time = u32(d, 0x30), time.monotonic()
+        self.in_mog_house = u32(d, 0x80) == 1
         self.entities.clear()
         self.event = (self.id, self.index, u16(d, 0x62), u16(d, 0x64)) if u16(d, 0x62) or u16(d, 0x64) else None
         self.note("zoned")
@@ -173,8 +178,24 @@ class State:
         if u32(d, 0x24) == self.id:
             self.hpp, self.status = d[0x2A], d[0x30]
 
+    def _job(self, job, level):
+        """Its job as of now."""
+        changed = self.job and job != self.job
+        self.job, self.level = job, level
+        self.jobs[job] = max(level, self.jobs.get(job, 0))
+        if changed:
+            self.note("job", job=job, level=level)
+
+    def _x01b(self, d):
+        """All its jobs."""
+        self.support, self.jobs_unlocked = d[0x0B], u32(d, 0x0C)
+        self.jobs = {job: d[0x10 + job] for job in range(1, 16) if d[0x10 + job]}
+        if d[8]:
+            self._job(d[8], self.jobs.get(d[8], 1))
+
     def _x061(self, d):
-        self.job, self.level, self.mp_max = d[0x0C], d[0x0D], u32(d, 8)
+        self._job(d[0x0C], d[0x0D])
+        self.mp_max = u32(d, 8)
         self.exp, self.exp_next = u16(d, 0x10), u16(d, 0x12)
 
     def _x0df(self, d):
@@ -182,7 +203,7 @@ class State:
         if key == self.id:
             self.hp, self.mp, self.tp, self.hpp = u32(d, 8), u32(d, 0x0C), u32(d, 0x10), hpp
             if d[0x21]:
-                self.job, self.level = d[0x20], d[0x21]
+                self._job(d[0x20], d[0x21])
         elif key in self.party:
             self.party[key].hpp = hpp
 

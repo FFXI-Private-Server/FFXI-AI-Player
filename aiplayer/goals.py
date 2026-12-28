@@ -31,6 +31,22 @@ MISSIONS = {
         *[("talk", "inner_horutoto_ruins", gizmo, 0) for gizmo in ("_5cp", "_5cq", "_5cr", "_5cs", "_5ct", "_5cu")], ("talk", "port_windurst", "Hakkuru-Rinkuru", 0)]),
 }
 
+# The quest that lets them have a support job, from level 18. Each half of the world has its own.
+_DUNES = {"magicked_skull": 538, "damselfly_worm": 537, "crab_apron": 539}
+_BUBURIMU = {"wild_rabbit_tail": 542, "cup_of_dhalmel_saliva": 541, "bloody_robe": 540}
+ELDER_MEMORIES = dict(name="Elder Memories", steps=[("talk", "selbina", "Isacio", 40), ("collect", "valkurm_dunes", _DUNES, None),
+                                                    *[("trade", "selbina", "Isacio", item) for item in _DUNES.values()]])
+OLD_LADY = dict(name="The Old Lady", steps=[("talk", "mhaura", "Vera", 40), ("collect", "buburimu_peninsula", _BUBURIMU, None),
+                                            *[("trade", "mhaura", "Vera", item) for item in _BUBURIMU.values()]])
+SUPPORT_QUEST = {"San d'Oria": ELDER_MEMORIES, "Bastok": ELDER_MEMORIES, "Windurst": OLD_LADY}
+SUPPORT_LEVEL = 18
+
+
+def to_collect(step):
+    """{name: number} of what a "collect" step is after."""
+    return step[2] if isinstance(step[2], dict) else {step[2]: step[3]}
+
+
 ORDER = re.compile(r"\b(go|do|start|try|farm|hunt|camp|kill|should|shouldn'?t|lets|let's|time to|want you)\b", re.I)
 ASKING = re.compile(r"^\W*(what|which|who|where|when|is|are|how|why|did|have|do you|does)\b", re.I)
 
@@ -124,6 +140,8 @@ class Goals:
                 self._town_trip(now, "sell what we found")
                 return
         crew.next_decision = now + 120
+        if self._begin_support_quest(now):
+            return
         options = self._options()
         if len(options) < 2:
             return self._begin(now, options["level"])
@@ -176,6 +194,31 @@ class Goals:
         self.leader.path, self.leader.exit = [], None
         log.info("the party will %s", option["what"])
 
+    def _begin_support_quest(self, now):
+        """Once all six jobs are done, the whole party does the support job quest, without a vote. True if there is something left to do."""
+        team = self._team()
+        if not self.crew.turn[1] or all(p.me.jobs_unlocked & 1 for p in team) or self._team_level() < SUPPORT_LEVEL:
+            return False
+        quest = SUPPORT_QUEST[self.c["city"]]
+        for p in team:
+            done = p.memory.get("support", 0) >= len(quest["steps"])
+            if p.me.jobs_unlocked & 1:
+                p._keep("support", len(quest["steps"]))
+            elif done:
+                p._keep("support", 0)       # something was missed
+        self._say_to_party(now, f"All our jobs are level {self.c['goal_level']}! Now we get everyone a support job. The quest is called {quest['name']}, and we stay together until all of us have it.",
+                           (quest["name"],), turns=2)
+        self._begin(now, dict(kind="mission", zone=None, task="support", what=f"do the support job quest, {quest['name']}, for all of us", why="Everyone gets a support job"))
+        self.crew.activity["until"] = now + 3 * 3600
+        return True
+
+    def _quest(self):
+        """(where its progress is kept, the mission or quest) the party is doing, or would do."""
+        activity = self.crew.activity
+        if activity and activity.get("task") == "support":
+            return "support", SUPPORT_QUEST[self.c["city"]]
+        return "mission", MISSIONS.get(self.c["city"])
+
     # ---- hunting a notorious monster ----
 
     def _camp(self, now):
@@ -203,28 +246,39 @@ class Goals:
 
     def _mission_items(self):
         """Things not to sell yet."""
-        mission = MISSIONS.get(self.c["city"])
-        at = self.memory.get("mission", 0)
-        return {step[3] for step in mission["steps"][at:] if step[0] == "trade"} if mission else set()
+        needed = set()
+        for key, quest in (("mission", MISSIONS.get(self.c["city"])), ("support", SUPPORT_QUEST.get(self.c["city"]))):
+            if quest and not (key == "support" and self.me.jobs_unlocked & 1):
+                needed |= {step[3] for step in quest["steps"][self.memory.get(key, 0):] if step[0] == "trade"}
+        return needed
+
+    def _quarry(self):
+        """The monsters that drop what somebody in the party still needs."""
+        at, step = self._step()
+        mine = [p for p in self._team() if p.memory.get(self._quest()[0], 0) == at]
+        missing = [name for name, item in to_collect(step).items() if any(item not in p.me.items.values() for p in mine)]
+        return set().union(*(self.world.droppers(step[1], name) for name in missing))
 
     def _step(self):
         """(number, step) the party is at: that of whoever is furthest behind."""
-        steps = MISSIONS[self.c["city"]]["steps"]
-        at = min((p.memory.get("mission", 0) for p in self._team()), default=len(steps))
+        key, quest = self._quest()
+        steps = quest["steps"]
+        at = min((p.memory.get(key, 0) for p in self._team()), default=len(steps))
         return (at, steps[at]) if at < len(steps) else (at, None)
 
     def _lead_mission(self, now):
         """The leader walks the party from step to step. True unless they should be fighting."""
         activity, (at, step) = self.crew.activity, self._step()
         if not step:
-            self._say_to_party(now, f"We did it, {MISSIONS[self.c['city']]['name']} is done! Be proud.", urgency=1)
+            self._say_to_party(now, f"We did it, {self._quest()[1]['name']} is done! Be proud.", urgency=1)
             log.info("the mission is done")
             activity["until"] = 0
             return True
         kind, zone, who, item = step
         if kind == "collect":
-            if all(item in p.me.items.values() for p in self._team()):
-                for p in self._team():
+            team = [p for p in self._team() if p.memory.get(self._quest()[0], 0) == at]
+            if all(i in p.me.items.values() for p in team for i in to_collect(step).values()):
+                for p in team:
                     p._did_step(at)
                 return True
             return False                # _hunting_ground and _hunt know what to look for
@@ -243,8 +297,9 @@ class Goals:
         return True
 
     def _did_step(self, at):
-        if self.memory.get("mission", 0) == at:
-            self._keep("mission", at + 1)
+        key = self._quest()[0]
+        if self.memory.get(key, 0) == at:
+            self._keep(key, at + 1)
             self.step_tries, self.step_talked = 0, False
             self.crew.activity["step_since"] = None
 
@@ -253,7 +308,8 @@ class Goals:
         if self._doing() != "mission" or self.crew.trip or self.helping:
             return False
         at, step = self._step()
-        if not step or step[0] == "collect" or self.memory.get("mission", 0) != at or self.nav_zone != step[1]:
+        key, quest = self._quest()
+        if not step or step[0] == "collect" or self.memory.get(key, 0) != at or self.nav_zone != step[1]:
             self.step_tries = 0
             return False
         kind, zone, who, end = step
@@ -278,11 +334,11 @@ class Goals:
                 self._did_step(at)
             return True
         if self.step_tries >= 3:
-            last = at == len(MISSIONS[self.c["city"]]["steps"]) - 1
+            last = at == len(quest["steps"]) - 1
             log.info("%s had nothing to say", who)
             self.step_tries = 0
             if last:
-                self._keep("mission", 0)    # something was missed: from the start
+                self._keep(key, 0)          # something was missed: from the start
                 self.crew.activity["until"] = 0
             else:
                 self._did_step(at)          # done before
@@ -292,7 +348,7 @@ class Goals:
         if kind == "trade":
             slot = next((s for s, i in self.me.items.items() if i == end), None)
             if slot is None:
-                self._keep("mission", at - 1)
+                self._keep(key, at - 1)
                 return False
             self.send(0x036, struct.pack("<I10I10sHB3x", npc, 1, *[0] * 9, bytes([slot]).ljust(10, b"\0"), npc & 0xFFF, 1))
         else:
@@ -302,5 +358,7 @@ class Goals:
 
     def on_treasure(self, now, slot, item):
         """Something dropped. Leaves mission items to those who still need one."""
-        if item in self._mission_items() and item in self.me.items.values():
+        needed = item in self._mission_items()
+        wanted = self._doing() == "mission" and item in {s[3] for s in self._quest()[1]["steps"] if s[0] == "trade"}
+        if (needed and item in self.me.items.values()) or (wanted and not needed):
             self.send(0x042, bytes([slot, 0]))

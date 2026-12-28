@@ -178,6 +178,40 @@ class NextActivity(unittest.TestCase):
         self.assertEqual((len(mail(0x0E)), len(auction(0x0B, 0, b""))), (28, 56))
 
 
+class JobRounds(unittest.TestCase):
+    def test_always_six_different_jobs(self):
+        from aiplayer.jobs import next_job
+        for turn in range(6):
+            self.assertEqual({next_job(first, turn) for first in range(1, 7)}, set(range(1, 7)))
+        self.assertEqual({next_job(3, turn) for turn in range(6)}, set(range(1, 7)))
+
+    def test_nobody_moves_on_alone(self):
+        from aiplayer.jobs import turn_of
+        self.assertEqual(turn_of([(1, {1: 25}), (2, {2: 24})], 25), (0, False))
+        self.assertEqual(turn_of([(1, {1: 25, 2: 1}), (2, {2: 25, 3: 1})], 25), (1, False))
+        self.assertEqual(turn_of([(6, {j: 25 for j in range(1, 7)})], 25), (0, True))
+
+    def test_what_people_say_about_jobs(self):
+        from aiplayer.jobs import asks_jobs, job_pick
+        for text, job in [("switch to whm", 3), ("can you change to black mage", 4), ("come as rdm", 5), ("go thf", 6), ("play your monk", 2), ("be the tank", 1),
+                          ("dont switch to whm", None), ("go heal me", None), ("there is a war going on", None), ("if you were whm would you come", None), ("go to the dunes", None)]:
+            self.assertEqual(job_pick(text), job, text)
+        self.assertEqual(job_pick("whm please", offered=True), 3)
+        self.assertIsNone(job_pick("whm please"))
+        self.assertIsNone(job_pick("whm or blm", offered=True))
+        for text in ("do you have another job?", "what jobs do you have", "any other jobs?", "do you have whm", "can you change jobs"):
+            self.assertTrue(asks_jobs(text), text)
+            self.assertIsNone(job_pick(text), text)
+        for text in ("good job", "hello", "what are you doing", "do you have gil"):
+            self.assertFalse(asks_jobs(text), text)
+
+    def test_quests_need_what_they_collect(self):
+        from aiplayer.goals import SUPPORT_QUEST, to_collect
+        for quest in SUPPORT_QUEST.values():
+            collected = [i for s in quest["steps"] if s[0] == "collect" for i in to_collect(s).values()]
+            self.assertEqual(collected, [s[3] for s in quest["steps"] if s[0] == "trade"])
+
+
 class LongLines(unittest.TestCase):
     def test_nothing_is_lost(self):
         from aiplayer.brain import split_line

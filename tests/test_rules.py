@@ -52,6 +52,11 @@ class Rules(unittest.TestCase):
         self.allowed(0x01A, struct.pack("<IHH4I", SHOP, 1, 0, 0, 0, 0, 0))
         self.refused(0x01A, struct.pack("<IHH4I", SHOP + 1, 1, 0, 0, 0, 0, 0))
 
+    def test_only_real_jobs(self):
+        self.allowed(0x100, bytes([3, 0, 0, 0]))
+        self.refused(0x100, bytes([23, 0, 0, 0]))
+        self.refused(0x100, bytes(8))
+
     def test_chat_is_never_a_command(self):
         for text in (b"!hardcore AIbert", b" !gil", b"/x", b"@x", b""):
             self.refused(0x0B5, b"\0\0" + text + b"\0")

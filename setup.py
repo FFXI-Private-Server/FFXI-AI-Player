@@ -82,7 +82,7 @@ def main():
         old = have.get(name)
         login, password = (old["login"], old["password"]) if old else create(c, city, name, race, face, size, job)
         text += "\n[[players]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in dict(
-            name=name, city=city, login=login, password=password, persona=persona).items())
+            name=name, city=city, job=job, login=login, password=password, persona=persona).items())
     for key in ("owner", "owner_account"):
         if key in old_config:
             text = re.sub(rf"^{key} = \S+", lambda _: f"{key} = {json.dumps(old_config[key])}", text, flags=re.M)

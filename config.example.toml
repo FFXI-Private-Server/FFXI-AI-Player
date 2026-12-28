@@ -12,7 +12,7 @@ party = true                   # each group plays together as one party, six at 
 owner = ""                     # the server owner's name: they do what this person says, without a vote
 owner_account = 0              # the owner's game account number. A character with that name on another account is not obeyed.
 max_zones_apart = 3            # they don't join, or stay with, people further away than this
-goal_level = 25                # when everyone in a party has reached it, they go back to town
+goal_level = 25                # when everyone in a party has reached it, they all change jobs and start again, until all six are done
 
 # One group per city. The leader picks the monsters and breaks ties; the others follow and help.
 # hunting: up to this level (the lowest in the party), hunt here. zones: where they live and hunt.

@@ -25,7 +25,7 @@ ALLOWED = {
     0x015: "position", 0x016: "ask about an entity", 0x01A: "action", 0x036: "hand a mission item to an NPC", 0x037: "use an item on itself", 0x042: "pass on treasure", 0x04D: "take mail", 0x04E: "auction house", 0x050: "equip own gear",
     0x05B: "end cutscene", 0x05E: "zone line", 0x061: "ask own status", 0x06E: "party invite", 0x06F: "leave party",
     0x074: "answer party invite", 0x083: "buy from a shop", 0x084: "ask a shop's price", 0x085: "sell to a shop", 0x0B5: "chat", 0x0B6: "tell", 0x0DC: "own config",
-    0x0DD: "check", 0x0E0: "search comment", 0x0E7: "log out", 0x0E8: "rest",
+    0x0DD: "check", 0x0E0: "search comment", 0x0E7: "log out", 0x0E8: "rest", 0x100: "change jobs",
 }
 TALK = 0x00
 ALLOWED_ACTIONS = {TALK, 0x02, 0x03, 0x04, 0x07, 0x09, 0x0B, 0x0D, 0x0F}
@@ -73,6 +73,8 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         raise Refused("only the incoming mail is opened")
     if kind == 0x04E and body[0] not in (0x04, 0x0A, 0x0B):
         raise Refused("the auction house is only used to sell")
+    if kind == 0x100 and (len(body) != 4 or body[0] > 22 or body[1] > 22):
+        raise Refused("not a job")
     if kind == 0x0DD and struct.unpack_from("<I", body)[0] < FIRST_MONSTER:
         raise Refused("only monsters are checked: checking a person would show their gear")
     if kind == 0x037 and struct.unpack_from("<I", body)[0] != char_id:

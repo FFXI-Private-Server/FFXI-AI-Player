@@ -1,0 +1,142 @@
+"""Playing with a person: they say what happens.
+
+There is no vote and no leader to ask. What they say is done at once, until they say something else.
+What net.py forbids stays forbidden: a person can't talk it into giving anything away.
+"""
+import logging
+import random
+
+from .shopping import Trip
+
+log = logging.getLogger("company")
+
+
+class Company:
+    """The part of Player that does what the person it plays with says."""
+
+    task = None                         # {"kind": "hunt", "rest" or "stay", "zone", "there"}
+    solo = None                         # shopping by itself, because they said so
+
+    def _with(self, name):
+        """Whether this person is the one it left its group for, or in the same party."""
+        return bool(self.helping) and (self.helping["name"] == name or name in [m.name for m in self.me.party_others])
+
+    def _person(self):
+        """The number of the person it follows."""
+        if not self.helping:
+            return None
+        names = [self.helping["name"]] + [m.name for m in self.me.party_others if m.name not in self.c["ai_names"]]
+        return next((m.id for n in names for m in self.me.party_others if m.name == n), None)
+
+    def _new_task(self, kind, zone=None):
+        self.task = {"kind": kind, "zone": zone, "there": False} if kind else None
+        self.solo, self.path, self.exit = None, [], None
+        self.busy_until = self.no_way_until = 0.0
+        self.following = None if kind else self._person()
+
+    def _do_as_told(self, now, wants, zone, sender):
+        """Starts it. Returns the answer, and the words that must be in it."""
+        log.info("%s says: %s %s", sender, wants, zone or "")
+        if wants == "hunt":
+            slug = self._titles().get(zone)
+            if slug == self.nav_zone:
+                self._new_task("hunt")
+                return f"OK, I'll fight here in {zone}.", (zone,)
+            way = self.world.way(self.nav_zone, slug, self.me.pos) if self.nav_zone else None
+            if way is None:
+                return f"I'd go, but I don't know a way to {zone} from here.", (zone,)
+            self._new_task("hunt", slug)
+            return f"OK, I'm going to {zone} now" + (f", it's {len(way)} zones from here." if len(way) > 1 else "."), (f"going to {zone}",)
+        if wants in ("level", "farm"):
+            self._new_task("hunt")
+            return "OK, I'll pick fights around here and stay close to you.", None
+        if wants == "rest":
+            self._new_task("rest")
+            home = self.world.title(self.c["home"])
+            return f"OK, I'm going to {home} for a break. Tell me when you want me back.", (f"going to {home}",)
+        if wants == "stay":
+            self._new_task("stay")
+            return "OK, I'll wait right here.", None
+        if wants == "shop":
+            return self._shop_for_person(now)
+        self._new_task(None)
+        if wants in ("nm", "mission"):
+            return f"OK, I'm in! Lead the way{' to the NM' if wants == 'nm' else ''} and I'll fight with you.", None
+        return "OK, I'm coming with you.", None
+
+    def _shop_for_person(self, now):
+        me, sold = self.me, self.shops["sold"]
+        money, items, slots = self._purse(), [], set()
+        for _, item, _ in self._wants():
+            slot = self.shops["gear"].get(item, {}).get("slot", item)
+            if sold[item] * 1.1 + 2 <= money and slot not in slots and self._best_shop(item):
+                items.append(item)
+                slots.add(slot)
+                money -= sold[item] * 1.1 + 2
+        if not items and not self._loot():
+            return f"I have {me.gil} gil and there's nothing I need that I can pay for.", (str(me.gil),)
+        self._new_task(None)
+        trip = Trip(self.name, "was told to go shopping", now)
+        trip.plan, trip.going, trip.item = {self.name: items}, True, None
+        self.solo = trip
+        if not self._next_solo_stop():
+            self.solo = None
+            return "I don't know a shop for what I need.", None
+        names = [self.shops["names"].get(i, "?") for i in items[:3]]
+        return "OK, I'm going shopping" + (f" for {', '.join(names)}" if names else " to sell my loot") + ". I'll come right back to you.", tuple(names)
+
+    def _next_solo_stop(self):
+        """The shop for the next thing on the list, or any shop to sell to first."""
+        trip = self.solo
+        left = [i for i in trip.plan[self.name] if i not in self.me.items.values() and self.shops["scrolls"].get(i) not in self.me.spells]
+        keys = [self._best_shop(i) for i in left] or ([] if trip.visited else [s["key"] for s in self.shops["shops"]])
+        trip.stop = next((s for k in keys if k not in trip.visited for s in self.shops["shops"] if s["key"] == k), None)
+        trip.stop_since, trip.done = 0.0, set()
+        return trip.stop
+
+    def _run_solo(self, now):
+        """One step of the shopping. _shop does the buying."""
+        trip = self.solo
+        if not self.helping or now - trip.asked > 30 * 60:
+            self.solo = None
+            return
+        if self.name in trip.done:
+            trip.visited.append(trip.stop["key"])
+            if self._next_solo_stop():
+                return
+            self.solo, self.following = None, self._person()
+            log.info("done shopping")
+            self._tell(now, self.helping["name"], "I'm done shopping and on my way back to you.", ("back",))
+            return
+        self._walk_to_shop(now, trip)
+
+    def _on_task(self, now):
+        """What it was told to do. True while that keeps it from following."""
+        task = self.task
+        if not task or not self.helping:
+            self.task = None
+            return False
+        if task["kind"] == "stay" or now < self.busy_until:
+            return True
+        if task["kind"] == "rest":
+            if self._travel(self.c["home"]):
+                self._wander(40)
+                self.busy_until = now + random.uniform(15, 40)
+            return True
+        if task["zone"] and not self._travel(task["zone"]):
+            return True
+        if task["zone"] and not task["there"]:
+            task["there"] = True
+            where = self._where()
+            self._tell(now, self.helping["name"], f"I'm there, at {where}.", (where,))
+        self._hunt(now)
+        return True
+
+    def _no_prey(self, now):
+        """Nothing to fight in sight: stays with the person if they are here, else looks around."""
+        who = self._person()
+        if who and (who in self.me.entities or not self.task["zone"]):
+            self.following = who
+            self._follow(now)
+        else:
+            self._wander(70)

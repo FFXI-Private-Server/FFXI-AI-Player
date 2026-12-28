@@ -16,6 +16,7 @@ import time
 
 from .brain import clean
 from .intent import about_others
+from .jobs import turn_of
 
 log = logging.getLogger("party")
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
@@ -72,6 +73,7 @@ class Crew:
         self.goal = None                # (player, item) they are saving for
         self.activity = self.last_activity = None    # what the party voted to do, see goals.py
         self.tried, self.next_decision = {}, 0.0
+        self.moogle, self.moogle_since = None, 0.0   # where they all go to change jobs, see jobs.py
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
         self.wins, self.waiting_since = 0, None
         self.next_trip = self.next_saving = self.next_chat = self.next_reaction = 0.0
@@ -90,6 +92,13 @@ class Crew:
             self.errand = None
             return None
         return p
+
+    @property
+    def turn(self):
+        """(which of the six jobs they are leveling, all of them done?). (None, False) until everyone's levels are known."""
+        if not all(p.me and p.me.jobs_unlocked and p.c.get("job") for p in self.players):
+            return None, False
+        return turn_of([(p.c["job"], p.me.jobs) for p in self.players], self.players[0].c["goal_level"])
 
     @property
     def leader(self):
@@ -175,7 +184,7 @@ class Partying:
             h = self.helping
             if h["joined"]:
                 # Zone 0 means the same zone as this one
-                gone = bool(people) and all(m.zone and m.zone != me.zone and self._too_far(m.zone) for m in people)
+                gone = bool(people) and not self.task and not self.solo and not self._job_due() and all(m.zone and m.zone != me.zone and self._too_far(m.zone) for m in people)
                 self.far_since = (self.far_since or now) if gone else None
                 if gone and now - self.far_since > 60:
                     self.far_since = None
@@ -187,7 +196,7 @@ class Partying:
                     log.info("done helping %s", h["name"])
                     if me.party_others:
                         self.send(0x06F, bytes(4))
-                    self.helping = self.following = None
+                    self.helping = self.following = self.task = self.solo = None
             elif now - h["since"] > WAIT_FOR_INVITE:
                 self._tell(now, h["name"], "I didn't get an invite, so I'm going back to my group. Tell me if you still want me to come.")
                 self.helping = self.following = None

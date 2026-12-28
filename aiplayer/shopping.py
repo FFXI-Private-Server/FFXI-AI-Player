@@ -73,11 +73,11 @@ class Shopping:
 
     # ---- what is it worth to me? ----
 
-    def _usable(self, item):
-        """The gear's details if this player can wear it now."""
-        g = self.shops["gear"].get(item)
-        if g and g["level"] <= self.me.level and g["jobs"] >> (self.me.job - 1) & 1:
-            if g["slot"] != 0 or g["skill"] in WEAPONS.get(self.me.job, ()):
+    def _usable(self, item, job=None, level=None):
+        """The gear's details if this player can wear it now, or could on another job."""
+        g, job = self.shops["gear"].get(item), job or self.me.job
+        if g and g["level"] <= (level or self.me.level) and g["jobs"] >> (job - 1) & 1:
+            if g["slot"] != 0 or g["skill"] in WEAPONS.get(job, ()):
                 return g
         return None
 
@@ -122,8 +122,12 @@ class Shopping:
         keep = set(me.worn.values()) | {slot for _, slot in best.values()}
         for slot, item in list(me.items.items()):
             spell = self.shops["scrolls"].get(item)
-            if spell and me.job in self.shops["spells"][spell]["jobs"] and spell not in me.spells:
-                keep.add(slot)
+            if spell and spell not in me.spells:
+                keep.add(slot)          # it will play all the jobs one day
+        for job, level in me.jobs.items():
+            # Its weapon for every other job it has leveled
+            arms = [(g["score"], slot) for slot, item in list(me.items.items()) if job != me.job and level > 1 and (g := self._usable(item, job, level)) and g["slot"] == 0]
+            keep |= {max(arms)[1]} if arms else set()
         needed = self._mission_items()
         return keep | {slot for slot, item in list(me.items.items()) if item in needed}
 
@@ -265,7 +269,7 @@ class Shopping:
     def _raise_need(self, now):
         """Tells the party when it needs something, unless a question is open already."""
         crew = self.crew
-        if not self.team or crew.trip or len(self.me.party) < 2 or now < self.next_check:
+        if not self.team or crew.trip or crew.moogle or self._job_due() or len(self.me.party) < 2 or now < self.next_check:
             return
         self.next_check = now + random.uniform(15, 25)
         if len(self._team()) < sum(1 for p in self.team if p.free):
@@ -290,13 +294,13 @@ class Shopping:
 
     def _alone(self):
         """True while this player is on its way to a shop by itself."""
-        return bool(self.team and self.crew.errand and self.crew.errand.going and self.crew.away is self)
+        return bool(self.solo) or bool(self.team and self.crew.errand and self.crew.errand.going and self.crew.away is self)
 
     def _go_alone(self, now):
         """One player of a full party may go shopping alone, if it can pay and the others can fight on without it."""
         crew, me = self.crew, self.me
         team = self._team()
-        if crew.away or self._doing() == "mission" or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
+        if crew.away or crew.moogle or self._doing() == "mission" or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
             return False
         if crew.goal and crew.goal[0] != self.name:
             return False                # everyone's gil is spoken for
@@ -319,6 +323,8 @@ class Shopping:
 
     def _run_errand(self, now):
         """Walks to the shop. _shop does the buying, and marks it as done."""
+        if self.solo:
+            return self._run_solo(now)
         errand = self.crew.errand
         if self.name in errand.done:
             errand.going = False        # from here on it follows the leader again
@@ -326,6 +332,9 @@ class Shopping:
             log.info("done shopping alone, %s", "got it" if got else "without it")
             self._say_to_party(now, "I'm done shopping and on my way back to you." if got else "I couldn't get it after all. I'm on my way back to you.", ("back",))
             return
+        self._walk_to_shop(now, errand)
+
+    def _walk_to_shop(self, now, errand):
         if self.nav_zone != errand.stop["zone"]:
             self._travel(errand.stop["zone"])
         elif not errand.stop_since:
@@ -490,7 +499,7 @@ class Shopping:
 
     def _shop(self, now):
         """At the trip's current stop: walk up, talk, sell, buy. True while busy with that."""
-        trip = self.crew.errand if self._alone() else self.crew.trip if self.team else None
+        trip = self.solo or self.crew.errand if self._alone() else self.crew.trip if self.team else None
         if not trip or not trip.stop or not trip.stop_since or self.name in trip.done or self.nav_zone != trip.stop["zone"]:
             self.counter, self.shop_tries, self.chore = None, 0, None
             return False

@@ -25,6 +25,7 @@ class World:
         self.dir = Path(server_dir)
         self.navs = {p.stem.lower().replace("'", ""): p for p in (self.dir / "navmeshes").glob("*.nav")}
         self.exits, self.arrivals, self.ids, self.slugs = {}, {}, {}, {}
+        self.moogles = {}               # zone -> [(zone line of the Mog House or None for a Nomad Moogle, where)]
         if zones is None:
             zones = [p.parent.name for p in (self.dir / "data/zones").glob("*/zone.yaml") if p.parent.name in self.navs and p.parent.name != "unknown"]
         for slug in zones:
@@ -34,6 +35,13 @@ class World:
             self.arrivals |= {(slug, tag): tuple(line["at"][:3]) for tag, line in (data.get("zonelines") or {}).items() if line.get("at")}
             self.exits[slug] = [(tag, tuple(line["from"]), line["to"]) for tag, line in (data.get("zonelines") or {}).items()
                                 if line["to"] in zones and line["to"] != slug]
+            doors = [(tag, tuple(line["from"][:3])) for tag, line in (data.get("zonelines") or {}).items() if tag.startswith("zmr") and line["to"] == slug]
+            if not doors and "mogmenu" in str(data):
+                people = (self.dir / f"data/zones/{slug}/npcs.yaml").read_text()
+                doors = [(None, tuple(float(v) for v in m[1].split(",")[:3])) for m in
+                         re.finditer(r"^    script:\s+Nomad_Moogle\n(?:    display_name:.*\n)?    at:\s+\[([^\]]+)\]", people, re.M)]
+            if doors:
+                self.moogles[slug] = doors
 
     def within_reach(self, slug):
         """Every zone that can be walked to from this one, itself included."""
@@ -226,7 +234,9 @@ class World:
 
     def way(self, here, there, spot):
         """The zone lines to walk through, on the way with the fewest zones. None if there is no way."""
-        spot = tuple(round(v) for v in spot)
+        exact, spot = tuple(spot), tuple(round(v) for v in spot)
+        if here != there and not self._ways_out(here, spot):
+            spot = exact                # on a slope, the rounded spot can be under the ground
         queue, seen = deque([(here, spot, ())]), set()
         while queue:
             slug, at, lines = queue.popleft()

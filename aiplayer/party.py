@@ -70,6 +70,8 @@ class Crew:
         self.warned = None              # the zone it advised the owner against
         self.told = None                # (what, when): the owner's last order
         self.goal = None                # (player, item) they are saving for
+        self.activity = self.last_activity = None    # what the party voted to do, see goals.py
+        self.tried, self.next_decision = {}, 0.0
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
         self.wins, self.waiting_since = 0, None
         self.next_trip = self.next_saving = self.next_chat = self.next_reaction = 0.0
@@ -229,15 +231,18 @@ class Partying:
     def _pass_idea_on(self, now, idea, zone, person, channel):
         """Puts a person's idea to the vote. Returns what has to be said to them, and the words that must be in it."""
         crew, leader = self.crew, self.leader
+        option = leader._options().get(idea) if idea in ("nm", "farm", "mission") else None
+        if idea in ("nm", "farm", "mission") and not option:
+            return self._no_option(idea), None
         slug = self._titles().get(zone)
         if idea == "hunt" and slug == self.nav_zone and not crew.trip:
             return f"That's where we are now: {zone}. Come and say hello!", (zone,)
         if crew.trip:
             return "We're in the middle of another decision or trip right now. Ask me again in a few minutes.", None
-        what = self._what_to_do(idea, slug)
+        what = option["what"] if option else self._what_to_do(idea, slug)
         crew.trip = trip = self.new_question(now, f"{person} suggests that we {what}.")
         trip.idea, trip.zone, trip.person, trip.channel, trip.what = idea, slug, person, channel, what
-        trip.votes, trip.voters = {}, 0
+        trip.votes, trip.voters, trip.option = {}, 0, option
         self._say_to_party(now, f"{person} says we should {what}. Let's vote on it.", (person,), urgency=0)
         self._open_vote(now, trip, self._team())
         log.info("passed on to the party: %s", trip.reason)
@@ -258,17 +263,26 @@ class Partying:
         """What the owner says happens without a vote. Returns the answer, and the words that must be in it."""
         crew, leader = self.crew, self.leader
         slug = self._titles().get(zone)
-        if kind == "hunt" and self._judge(slug)[1] and crew.warned != slug:
-            crew.warned = slug
-            return f"I don't think {zone} is a good idea: {self._judge(slug)[0]}. Tell me again if you're sure, and we'll go.", (zone,)
-        what = self._what_to_do(kind, slug)
+        option = leader._options().get(kind) if kind in ("nm", "farm", "mission") else None
+        if kind in ("nm", "farm", "mission") and not option:
+            return self._no_option(kind), None
+        if kind == "hunt" and crew.warned != slug and slug != self.nav_zone:
+            way = self.world.way(self.nav_zone, slug, self.me.pos) if self.nav_zone else ()
+            if way is None:
+                return f"I'd like to, but I don't know a way to {zone} from here.", (zone,)
+            against = [self._judge(slug)[0]] if self._judge(slug)[1] else []
+            against += [f"it's a {len(way)} zone walk, through {', '.join(self.world.title(line[2]) for line in way[1:-1][:3])}"] if len(way) > 4 else []
+            if against:
+                crew.warned = slug
+                return f"I don't think {zone} is a good idea: {' and '.join(against)}. Tell me again if you're sure, and we'll go.", (zone,)
+        what = option["what"] if option else self._what_to_do(kind, slug)
         if crew.told and crew.told[0] == what and now - crew.told[1] < 60:
             return f"Yes, {leader.name} already has us on it: we {what} now.", (leader.name,)
         crew.told = (what, now)
         for p in crew.players:
             p.asked_to_vote = None
         trip = self.new_question(now, f"{owner}, the server owner, told us to {what}")
-        trip.idea, trip.zone, trip.person, trip.what, trip.votes = kind, slug, owner, what, {}
+        trip.idea, trip.zone, trip.person, trip.what, trip.votes, trip.option = kind, slug, owner, what, {}, option
         crew.trip = None
         self._carry_out(now, trip)
         log.info("the owner's order: %s", what)
@@ -310,15 +324,20 @@ class Partying:
         """What a voter should know about a person's idea."""
         if trip.idea == "hunt":
             return self._about_place(trip.zone) + "."
+        if trip.option:
+            return trip.option["why"] + "."
         return {"shop": "You would sell loot and buy what you need.", "rest": "It would last ten minutes.", "level": "That is the party's main goal."}[trip.idea]
 
     def _carry_out(self, now, trip):
         crew = self.crew
-        if trip.idea == "shop":
+        if trip.option:
+            self.leader._begin(now, trip.option)
+        elif trip.idea == "shop":
             crew.trip = trip
             trip.idea, trip.going = None, True
         elif trip.idea == "level":
             crew.order = crew.goal = None
+            self.leader._begin(now, self.leader._options()["level"])
         else:
             crew.order = {"kind": trip.idea, "zone": trip.zone, "until": now + ORDER_TIME[trip.idea]}
         self.leader.path, self.leader.exit = [], None
@@ -394,6 +413,10 @@ class Partying:
                                    else f"{len(way)} zones away, through " + ", ".join(world.title(line[2]) for line in way[:-1]))
         beside = sorted({world.title(line[2]) for line in world.exits[slug]})
         return f"{facts}; {self._judge(slug)[0]}; it borders " + ", ".join(beside)
+
+    def _no_option(self, kind):
+        return {"nm": "There's no NM near us that we could beat and that drops something worth selling.", "farm": "There's nothing near us that is worth farming.",
+                "mission": "Our first nation mission is done already, or we're not high enough level for it yet."}[kind]
 
     def _what_to_do(self, kind, slug):
         if kind == "hunt":

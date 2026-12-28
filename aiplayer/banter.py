@@ -11,7 +11,7 @@ from .brain import clean
 
 log = logging.getLogger("banter")
 PARTY = 4
-SAY = {"type": "object", "required": ["say"], "properties": {"say": {"type": "string"}}}
+SAY = {"type": "object", "required": ["say"], "properties": {"say": {"type": "string", "minLength": 12}}}
 QUIET = (100, 240)              # seconds between chats nobody asked for
 TOPICS = ["the monsters around here", "how the leveling is going", "something your character likes", "a friendly tease of a teammate",
           "what you would like to learn or buy next", "home, and where you come from", "how the last fight went", "the view around here",

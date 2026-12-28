@@ -115,7 +115,14 @@ def places(text, zones):
     found += [t for t in zones if any(f" {w} " in text for w in SHORT.get(t, ()))]
     found += [single[w] for w in said if w in single]
     if not found:
-        found = [single[m] for w in said if len(w) > 5 and w not in owners for m in difflib.get_close_matches(w, single, 1, 0.84)]
+        found = [single[m] for w in said if w not in owners for m in difflib.get_close_matches(w, single, 1, 0.84)]
+    if not found:
+        # "yagoto groto": both words a bit wrong
+        words = text.split()
+        pairs = [" ".join(words[i:i + 2]) for i in range(len(words) - 1)]
+        by_name = {words: title for title, words in plain.items()}
+        found = [by_name[m] for pair in pairs for m in difflib.get_close_matches(pair, by_name, 1, 0.75)
+                 if difflib.SequenceMatcher(None, pair.split()[0], m.split()[0]).ratio() > 0.6]
     return list(dict.fromkeys(found))
 
 

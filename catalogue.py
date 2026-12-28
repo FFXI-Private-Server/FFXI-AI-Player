@@ -26,11 +26,27 @@ JOBS = {"war": 1, "mnk": 2, "whm": 3, "blm": 4, "rdm": 5, "thf": 6}
 MAX_LEVEL = 30
 
 
+# People and things in the missions of aiplayer/goals.py. A third value is where to stand, if that isn't in the server's files
+PEOPLE = ["southern_san_doria/Ambrotien", "bastok_mines/Rashid", "zeruhn_mines/Makarim", "metalworks/Naji", "port_windurst/Janshura-Rashura",
+          "port_windurst/Hakkuru-Rinkuru", *[f"inner_horutoto_ruins/_5c{x}" for x in "5pqrstu"]]
+GUARDS = ["southern_san_doria/Aravoge_TK", "southern_san_doria/Arpevion_TK", "bastok_mines/Crying_Wind_IM", "bastok_markets/Rabid_Wolf_IM", "windurst_woods/Harara_WW"]
+
+
+def standing(slug, script):
+    """[(number, position)] of every NPC in a zone with this script."""
+    text = (SERVER / f"data/zones/{slug}/npcs.yaml").read_text()
+    return [(int(m[1]), [float(v) for v in m[2].split(",")[:3]]) for m in
+            re.finditer(rf"^  (\d{{8}}):\n    script:\s+{re.escape(script)}\n(?:    display_name:.*\n)?    at:\s+\[([^\]]+)\]", text, re.M)]
+
+
 def main():
     c = pymysql.connect(host="127.0.0.1", user="root", password=os.environ["DB_ROOT_PASSWORD"], database="xidb").cursor()
     ids = {m[1]: int(m[2]) for m in re.finditer(r"^\s+(\w+)\s*=\s*(\d+),", (SERVER / "scripts/enum/item.lua").read_text(), re.M)}
     spells = yaml.load((SERVER / "data/spells.yaml").read_text(), getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     spells = spells.get("spells", spells)
+    names_of = {}
+    for name, item in ids.items():
+        names_of.setdefault(item, []).append(name.lower())
     out = {"spells": {}, "scrolls": {}, "gear": {}, "sell": {}, "names": {}, "prices": {}, "shops": []}
 
     for kind, names in SPELLS.items():
@@ -63,6 +79,27 @@ def main():
         if not flags & 0x1000:
             out["sell"][item] = price
     out["prices"] = {name.lower(): out["sell"][i] for name, i in ids.items() if i in out["sell"]}  # by name, for monster drops
+    # What the auction bot pays: it shows that at the top of each item's price history
+    out["auction"], out["stack"], out["all_names"], out["loot_names"] = {}, {}, {}, {}
+    # 0x40 can't be auctioned. 0x1000 can't be sold to a shop, such as the free gear everyone starts with: that isn't sold here either
+    c.execute("SELECT a.itemid, a.stack, a.sale FROM auction_house a JOIN item_basic b ON b.itemid = a.itemid "
+              "WHERE a.seller = 0 AND a.buyer = 0 AND a.buyer_name = 'Bot-Buys' AND NOT b.flags & 0x1040")
+    for item, stack, price in c.fetchall():
+        out["auction"].setdefault(item, [0, 0])[1 if stack else 0] = price
+    c.execute("SELECT itemid, stackSize, name FROM item_basic")
+    for item, size, name in c.fetchall():
+        if item in out["auction"]:
+            out["stack"][item], out["all_names"][item] = size, name.replace("_", " ")
+            single, stack = out["auction"][item]
+            for script_name in names_of.get(item, ()):
+                out["prices"][script_name] = max(out["prices"].get(script_name, 0), single, stack // max(size, 1))
+                out["loot_names"][script_name] = name.replace("_", " ")
+    out["counters"] = [dict(zone=slug, pos=pos) for slug in SHOP_ZONES for _, pos in standing(slug, "Auction_Counter")]
+    out["guards"] = [dict(zone=g.split("/")[0], npc=npc, pos=pos) for g in GUARDS for npc, pos in standing(*g.split("/"))[:1]]
+    out["people"] = {who: dict(npc=npc, pos=pos) for who in PEOPLE for npc, pos in standing(*who.split("/"))[:1]}
+    if len(out["people"]) < len(PEOPLE) or len(out["guards"]) < len(GUARDS):
+        raise SystemExit(f"Not found: {set(PEOPLE) - set(out['people'])}, {len(out['guards'])} guards")
+
     c.execute("SELECT itemid, name FROM item_basic")
     for item, name in c.fetchall():
         if item in out["gear"] or item in out["scrolls"]:

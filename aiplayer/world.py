@@ -70,6 +70,12 @@ class World:
     @functools.lru_cache(maxsize=None)
     def levels(self, slug):
         """The level range of most monsters in a zone, with this server's own changes."""
+        found = sorted(v for v in self.spawn_levels(slug).values() if v)
+        return (found[len(found) // 10], found[len(found) * 7 // 10]) if found else (0, 0)
+
+    @functools.lru_cache(maxsize=None)
+    def spawn_levels(self, slug):
+        """{entity id: its lowest level}"""
         spawns = {}
         for path in [self.dir / f"data/zones/{slug}/mobs.yaml", *(self.dir / "modules/custom/data").glob(f"**/{slug}/*.yaml")]:
             if not path.exists():
@@ -77,8 +83,58 @@ class World:
             for key, spawn in ((yaml.load(path.read_text(), Loader) or {}).get("spawns") or {}).items():
                 if spawn and spawn.get("level"):
                     spawns[key] = spawn["level"][0]
-        found = sorted(v for v in spawns.values() if v)
-        return (found[len(found) // 10], found[len(found) * 7 // 10]) if found else (0, 0)
+        return {int(k): v for k, v in spawns.items()}
+
+    @functools.lru_cache(maxsize=None)
+    def notorious(self, slug):
+        """{entity id: details} of the notorious monsters that come up by themselves in one area."""
+        folder = self.dir / f"data/zones/{slug}"
+        if not (folder / "mobs.yaml").exists() or not (folder / "regions.yaml").exists():
+            return {}
+        data = yaml.load((folder / "mobs.yaml").read_text(), Loader)
+        regions = (yaml.load((folder / "regions.yaml").read_text(), Loader) or {}).get("regions") or {}
+        found = {}
+        for entity, spawn in (data.get("spawns") or {}).items():
+            template = data["templates"].get(spawn.get("template"), {})
+            region = spawn.get("region")
+            poly = (regions.get(region[0] if isinstance(region, list) else region) or {}).get("poly")
+            if "notorious" not in (template.get("type") or []) or not poly or template.get("content") or (spawn.get("attributes") or {}).get("spawn"):
+                continue
+            level = (spawn.get("level") or [0, 0])[-1]
+            drops = [(d["item"], CHANCE.get(d.get("chance"), 0)) for d in (template.get("loot") or {}).get("drops") or [] if d.get("item")]
+            if level:
+                found[int(entity)] = dict(id=int(entity), name=(template.get("display_name") or spawn["template"]).replace("_", " "), level=level, drops=drops,
+                                          pos=tuple(sum(p[i] for p in poly) / len(poly) for i in range(3)))
+        return found
+
+    def _prey(self, slug, top):
+        levels = self.spawn_levels(slug)
+        return [i for i in self.monsters(slug) if 0 < levels.get(i, 0) <= top]
+
+    def calm(self, slug, top):
+        """True if most of what walks around in a zone is no higher than this level."""
+        levels, names = self.spawn_levels(slug), self.monsters(slug)
+        found = [levels[i] for i in names if levels.get(i)]
+        return bool(found) and sum(v <= top for v in found) >= 0.7 * len(found)
+
+    def farm_worth(self, slug, top, prices):
+        """The gil an average kill brings, among the better half of the monsters up to this level."""
+        worth = self.loot(slug, prices)
+        found = sorted((worth.get(i, 0) for i in self._prey(slug, top)), reverse=True)
+        half = found[:len(found) // 2]
+        return sum(half) / len(half) if len(half) > 5 else 0
+
+    def best_loot(self, slug, top, prices):
+        total = {}
+        for entity in self._prey(slug, top):
+            for item, chance in self._drops(slug).get(entity, ([], False))[0]:
+                if item:
+                    total[item] = total.get(item, 0) + prices.get(item, 0) * chance
+        return sorted((i for i in total if total[i] > 0), key=total.get, reverse=True)
+
+    def droppers(self, slug, item):
+        """The monsters that can drop an item."""
+        return {entity for entity, (drops, _) in self._drops(slug).items() if any(i == item for i, _ in drops)}
 
     @functools.lru_cache(maxsize=48)
     def monsters(self, slug):
@@ -124,6 +180,24 @@ class World:
         nav = self.nav(slug)
         try:
             return [line for line in self.exits[slug] if (path := nav.path(spot, line[1])) and distance(path[-1], line[1]) < 6]
+        finally:
+            nav.close()
+
+    @functools.lru_cache(maxsize=None)
+    def approach(self, slug, spot):
+        """The nearest place to a spot that can be walked to from outside the zone. Some counters stand on a part of the mesh that isn't connected."""
+        start = next((at for (zone, tag), at in self.arrivals.items() if any(l[0] == tag and l[2] == slug for l in self.exits.get(zone, ()))), None)
+        nav = self.nav(slug)
+        try:
+            if not start or nav.path(start, spot):
+                return spot
+            for away in (2, 3, 4, 5):
+                for i in range(12):
+                    near = (spot[0] + away * math.cos(i * math.pi / 6), spot[1], spot[2] + away * math.sin(i * math.pi / 6))
+                    path = nav.path(start, near)
+                    if path and distance(path[-1], near) < 1.5:
+                        return path[-1]
+            return spot
         finally:
             nav.close()
 

@@ -208,6 +208,12 @@ class State:
     def _x0dc(self, d):
         self.note("invite", id=u32(d, 4), party_kind=d[0x0B], name=text(d, 0x0C, 0x1C))
 
+    def _x04b(self, d):
+        self.note("mail", command=d[4], box=d[5], slot=d[6], result=d[12], count=d[14], sender=text(d, 0x14, 0x24) if len(d) > 0x24 else "")
+
+    def _x0d2(self, d):
+        self.note("treasure", slot=d[0x14], item=u16(d, 0x10))
+
     def _x021(self, d):
         self.note("trade request", id=u32(d, 4), index=u16(d, 8))
 

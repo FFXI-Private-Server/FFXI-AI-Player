@@ -29,6 +29,17 @@ def clean(line, name, limit=110):
     return line
 
 
+def split_line(words, limit=120):
+    """(what fits in one line of chat, the rest)"""
+    if len(words) <= limit:
+        return words, ""
+    part = words[:limit]
+    cut = max(part.rfind(mark) + 1 for mark in (". ", "? ", "! ", ": ", ", "))
+    if cut < 40:
+        cut = part.rfind(" ") if " " in part else limit
+    return words[:cut].strip(), words[cut:].strip()
+
+
 class Brain:
     def __init__(self, url, model):
         self.url, self.model = url.rstrip("/"), model

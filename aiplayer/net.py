@@ -1,8 +1,9 @@
 """Logs in like a game client and keeps the connection to the game server.
 
 Only the packet types in ALLOWED can ever be sent. Everything that could move gil or items to
-another player (bazaar, delivery box, auction house, dropping items) is left out, and so is trading
-with NPCs. The one exception is gil, and only to the other AI players, checked by character number
+another player (bazaar, sending mail, dropping items) is left out. Mail can only be received, and trading
+with NPCs only works with those of a mission. Things can be put on the auction house, for prices from
+catalogue.json (see town.py). The one exception is gil, and only to the other AI players, checked by character number
 rather than by name. No chat message, bug or AI answer can make a character give a person anything.
 Ordinary shops are allowed, and "talk" only works on the shopkeepers in catalogue.json.
 """
@@ -21,7 +22,7 @@ HEADER = 28
 
 ALLOWED = {
     0x00A: "enter zone", 0x00C: "zone loaded", 0x00D: "leaving zone", 0x011: "zone entered",
-    0x015: "position", 0x016: "ask about an entity", 0x01A: "action", 0x037: "use an item on itself", 0x050: "equip own gear",
+    0x015: "position", 0x016: "ask about an entity", 0x01A: "action", 0x036: "hand a mission item to an NPC", 0x037: "use an item on itself", 0x042: "pass on treasure", 0x04D: "take mail", 0x04E: "auction house", 0x050: "equip own gear",
     0x05B: "end cutscene", 0x05E: "zone line", 0x061: "ask own status", 0x06E: "party invite", 0x06F: "leave party",
     0x074: "answer party invite", 0x083: "buy from a shop", 0x084: "ask a shop's price", 0x085: "sell to a shop", 0x0B5: "chat", 0x0B6: "tell", 0x0DC: "own config",
     0x0DD: "check", 0x0E0: "search comment", 0x0E7: "log out", 0x0E8: "rest",
@@ -64,6 +65,14 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         raise Refused(f"action {struct.unpack_from('<H', body, 6)[0]:#x} is never sent")
     if kind == 0x01A and struct.unpack_from("<H", body, 6)[0] == TALK and struct.unpack_from("<I", body)[0] not in vendors:
         raise Refused("only shopkeepers are talked to")
+    if kind == 0x036 and struct.unpack_from("<I", body)[0] not in vendors:
+        raise Refused("items are only handed to the NPCs of a mission")
+    if kind == 0x04D and body[0] not in (0x01, 0x05, 0x06, 0x0A, 0x0E, 0x0F):
+        raise Refused("mail is only taken, never sent")
+    if kind == 0x04D and body[0] in (0x01, 0x05, 0x06, 0x0A) and body[1] != 1:
+        raise Refused("only the incoming mail is opened")
+    if kind == 0x04E and body[0] not in (0x04, 0x0A, 0x0B):
+        raise Refused("the auction house is only used to sell")
     if kind == 0x0DD and struct.unpack_from("<I", body)[0] < FIRST_MONSTER:
         raise Refused("only monsters are checked: checking a person would show their gear")
     if kind == 0x037 and struct.unpack_from("<I", body)[0] != char_id:

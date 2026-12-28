@@ -130,11 +130,11 @@ class ShoppingAlone(unittest.TestCase):
 
 
 class Places(unittest.TestCase):
-    ZONES = ["Valkurm Dunes", "West Ronfaure", "Lower Jeuno", "Jugner Forest", "Ghelsba Outpost"]
+    ZONES = ["Valkurm Dunes", "West Ronfaure", "Lower Jeuno", "Jugner Forest", "Ghelsba Outpost", "Yughott Grotto"]
 
     def test_named_places(self):
         for text, want in [("go to dunes with me", "Valkurm Dunes"), ("valkrum is nice", "Valkurm Dunes"), ("lets go to jeuno", "Lower Jeuno"),
-                           ("the outpost by west ronfaure", "West Ronfaure"), ("what are you doing", None), ("nice forest", None)]:
+                           ("the outpost by west ronfaure", "West Ronfaure"), ("what are you doing", None), ("nice forest", None), ("go to yagoto groto to level", "Yughott Grotto")]:
             self.assertEqual(place(text, self.ZONES), want, text)
 
     def test_what_if_is_not_an_order(self):
@@ -143,6 +143,52 @@ class Places(unittest.TestCase):
         for text in ("shouldnt you go to la theine", "lets go to jeuno", "go hunt in the dunes"):
             self.assertFalse(WHAT_IF.search(text), text)
         self.assertTrue(GO_THERE.search("lets all go to jeuno"))
+
+
+class NextActivity(unittest.TestCase):
+    def test_most_votes_win_and_the_leader_breaks_ties(self):
+        from aiplayer.goals import most_votes
+        self.assertEqual(most_votes({"L": "level", "a": "nm", "b": "nm"}, "L"), ("nm", False))
+        self.assertEqual(most_votes({"a": "nm", "b": "farm", "L": "farm", "c": "nm"}, "L"), ("farm", True))
+        self.assertEqual(most_votes({"L": "level", "a": "nm", "b": "nm", "c": "farm", "d": "farm"}, "L")[1], True)
+
+    def test_words_and_choice_agree(self):
+        from aiplayer.goals import said_choice
+        options = ("level", "farm", "nm")
+        self.assertEqual(said_choice("level, we need the experience", "farm", options), "level")
+        self.assertEqual(said_choice("farm first, level later", "farm", options), "farm")
+        self.assertEqual(said_choice("whatever you like", "nm", options), "nm")
+
+    def test_orders(self):
+        from aiplayer.goals import activity_order
+        for text, want in [("go farm some stuff to sell", "farm"), ("you should do your missions", "mission"), ("go hunt an nm", "nm"), ("lets do quests", "mission"),
+                           ("what quests did you do?", None), ("are there nms here", None), ("nice quest", None), ("go to jeuno", None)]:
+            self.assertEqual(activity_order(text), want, text)
+
+    def test_only_selling_and_receiving(self):
+        import struct
+        from aiplayer.net import Refused, check_allowed
+        from aiplayer.town import auction, mail
+        for kind, body in [(0x04D, mail(0x0E)), (0x04D, mail(0x0A, 1, 0)), (0x04E, auction(0x0B, 0, b"")), (0x036, struct.pack("<I", 99))]:
+            check_allowed(kind, body, 1, vendors={99})
+        for kind, body in [(0x04D, mail(0x02, 2, 0)), (0x04D, mail(0x03, 2, 0)), (0x04D, mail(0x0D)), (0x04D, mail(0x0A, 2, 0)), (0x04D, mail(0x09, 1, 0)),
+                           (0x04E, auction(0x0E, 0, b"")), (0x036, struct.pack("<I", 5))]:
+            with self.assertRaises(Refused):
+                check_allowed(kind, body, 1, vendors={99})
+        self.assertEqual((len(mail(0x0E)), len(auction(0x0B, 0, b""))), (28, 56))
+
+
+class LongLines(unittest.TestCase):
+    def test_nothing_is_lost(self):
+        from aiplayer.brain import split_line
+        said = "I don't think Yughott Grotto is a good idea: it's a 10 zone walk, through Meriphataud Mountains, Sauromugue Champaign, Rolanberry Fields. Tell me again if you're sure, and we'll go."
+        parts, rest = [], said
+        while rest:
+            part, rest = split_line(rest)
+            parts.append(part)
+        self.assertEqual(" ".join(parts), said)
+        self.assertTrue(all(0 < len(p) <= 120 for p in parts))
+        self.assertEqual(split_line("a" * 300)[0], "a" * 120)
 
 
 class Owner(unittest.TestCase):

@@ -44,6 +44,7 @@ class Trip:
         self.asker, self.reason, self.asked = asker, reason, now
         self.voters = 1
         self.to_ask, self.next_at = [], 0.0   # players still to be asked, one after another
+        self.option = self.options = None   # what to do next, see goals.py
         self.idea = None                # a person's suggestion, see party.py
         self.votes = {asker: True}
         self.item = None                # what the asker needs
@@ -111,8 +112,8 @@ class Shopping:
                 found.append((7 * gain / max(best.get(0, 1), 1) if g["slot"] == 0 else min(gain, 6), item, "gear"))
         return sorted(found, reverse=True)
 
-    def _loot(self):
-        """Inventory slots worth selling: anything a shop takes that isn't worn or about to be used."""
+    def _keeping(self):
+        """Inventory slots with things it wears, is about to use or needs for a mission."""
         me, best = self.me, {}
         for slot, item in list(me.items.items()):
             g = self._usable(item)
@@ -123,7 +124,16 @@ class Shopping:
             spell = self.shops["scrolls"].get(item)
             if spell and me.job in self.shops["spells"][spell]["jobs"] and spell not in me.spells:
                 keep.add(slot)
-        return [slot for slot, item in list(me.items.items()) if slot not in keep and self.shops["sell"].get(item)]
+        needed = self._mission_items()
+        return keep | {slot for slot, item in list(me.items.items()) if item in needed}
+
+    def _loot(self):
+        """Inventory slots to sell to a shop. What brings more on the auction house goes there."""
+        goods = self._goods()
+        if len(goods) > 1 and self.me.gil < 15:
+            goods.pop()                 # the cheapest one pays the auction house fees for the rest
+        keep = self._keeping() | {slot for _, slot, _, _ in goods}
+        return [slot for slot, item in list(self.me.items.items()) if slot not in keep and self.shops["sell"].get(item)]
 
     def _purse(self):
         """Gil in hand plus what the loot should fetch."""
@@ -236,6 +246,12 @@ class Shopping:
                 shop = next(s for s in self.shops["shops"] if s["key"] == self._best_shop(item))
                 pay = "I can pay for it" if sold[item] <= self._purse() else "we have enough if we pool our gil"
                 return f"{self._why(item)}I need a {names.get(item)} ({sold[item]} gil at {shop['name']}'s) and {pay}. Trip to town?", None, self._ask_with(item, sold[item])
+            if self._waiting_gil() >= 200:
+                return f"My things should have sold on the auction house by now, for about {self._waiting_gil()} gil. Can we go and pick it up?", None, ("auction",)
+            if self._goods_worth() >= 400:
+                return f"I have things to sell on the auction house, worth about {self._goods_worth()} gil. Trip to town?", None, ("auction",)
+            if self.leader is self and self._needs_signet() and self.me.level >= 3:
+                return "Our Signet has worn off, so we get no crystals. Can we stop by the city guard in town?", None, ("Signet",)
             if len(self.me.items) >= BAG_NEARLY_FULL and self._loot():
                 return "My bag is nearly full. Can we go to town so I can sell some of this?", None, ("bag", "town")
         if not crew.goal and now > crew.next_saving:
@@ -280,7 +296,7 @@ class Shopping:
         """One player of a full party may go shopping alone, if it can pay and the others can fight on without it."""
         crew, me = self.crew, self.me
         team = self._team()
-        if crew.away or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
+        if crew.away or self._doing() == "mission" or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
             return False
         if crew.goal and crew.goal[0] != self.name:
             return False                # everyone's gil is spoken for
@@ -349,6 +365,8 @@ class Shopping:
     def _vote(self, now):
         """Asks this player's model what it thinks of the trip."""
         trip, self.asked_to_vote = self.asked_to_vote, None
+        if trip.options:
+            return self._choose(trip)
         mine = [self.shops["names"].get(i, "?") for i in self._team_plan().get(self.name, [])]
         facts = f"You could buy {', '.join(mine[:3])} there yourself." if mine else "You don't need anything from the shops yourself right now."
         if trip.idea:
@@ -359,6 +377,8 @@ class Shopping:
             "'say' is what you tell the party: whether you are for or against it, and why, as one short line. React to what the others said if you like, but don't repeat them. 'vote' is yes or no, and has to match what you said.)"}], VOTE, 1)
 
     def _voted(self, now, trip, answer):
+        if trip.options:
+            return self._chosen(now, trip, answer)
         agree = answer.get("vote") != "no" if isinstance(answer, dict) else True
         trip.votes[self.name] = agree
         words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
@@ -380,6 +400,9 @@ class Shopping:
         if not trip.going:
             if len(trip.votes) < trip.voters and now - trip.asked < VOTE_TIME:
                 return False        # carry on levelling while they think
+            if trip.options:
+                self._settle_choice(now, trip)
+                return False
             yes = sum(trip.votes.values())
             no = len(trip.votes) - yes
             agreed = decide(trip.votes, self.name)
@@ -424,11 +447,23 @@ class Shopping:
         elif not trip.stop_since:
             if distance(self.me.pos, trip.stop["pos"]) < 6:
                 trip.stop_since = now
-            else:
-                self._go(trip.stop["pos"])
+            elif not self._go(trip.stop["pos"]):
+                log.warning("can't get to %s", trip.stop["name"])
+                trip.visited.append(trip.stop["key"])
+                trip.stop = None
         return True
 
+    def _town_trip(self, now, why):
+        """A trip that was already part of what they agreed on."""
+        trip = self.crew.trip = self.new_question(now, why)
+        trip.going = True
+        self._say_to_party(now, f"Let's go to town and {why}.", ("town",), urgency=1)
+        log.info("to town: %s", why)
+
     def _next_stop(self, trip):
+        return self._next_chore(trip) or self._next_shop(trip) or self._last_chore(trip)
+
+    def _next_shop(self, trip):
         if len(trip.visited) >= MAX_STOPS:
             return None
         team = self._team()
@@ -457,7 +492,7 @@ class Shopping:
         """At the trip's current stop: walk up, talk, sell, buy. True while busy with that."""
         trip = self.crew.errand if self._alone() else self.crew.trip if self.team else None
         if not trip or not trip.stop or not trip.stop_since or self.name in trip.done or self.nav_zone != trip.stop["zone"]:
-            self.counter, self.shop_tries = None, 0
+            self.counter, self.shop_tries, self.chore = None, 0, None
             return False
         shop, me = trip.stop, self.me
         if distance(me.pos, shop["pos"]) > 5.5:
@@ -470,6 +505,8 @@ class Shopping:
             return True
         self.shop_at = now + random.uniform(0.9, 1.6)
         self._face(shop["pos"])
+        if shop.get("kind"):
+            return self._do_chore(now, trip)
         if self.counter is None:
             if me.event and shop["menu"] is not None:
                 entity, index, zone, number = me.event
@@ -561,7 +598,8 @@ class Shopping:
         if now > order["until"] or gil < 1 or other not in self.team or not other.online:
             log.info("couldn't give %s the gil", other.name)
             self.give_order = None
-            self.report = (order["owner"], order["channel"], f"I couldn't give {other.name} the gil. We didn't get together in time.", (other.name,))
+            if order["owner"]:
+                self.report = (order["owner"], order["channel"], f"I couldn't give {other.name} the gil. We didn't get together in time.", (other.name,))
             return False
         busy = other.gift or other.target or other.me.dead or any(p.gift and p.gift[0] is other for p in self.team)
         if busy or other.me.zone != self.me.zone or other.me.id not in self.me.entities:
@@ -595,7 +633,8 @@ class Shopping:
                 self._remember(f"gave {other.name} {gil} gil")
                 self.counts["gil_shared"] += gil
                 if self.give_order and self.give_order["to"] is other:
-                    self.report = (self.give_order["owner"], self.give_order["channel"], f"Done, I gave {other.name} {gil} gil.", (other.name, str(gil)))
+                    if self.give_order["owner"]:
+                        self.report = (self.give_order["owner"], self.give_order["channel"], f"Done, I gave {other.name} {gil} gil.", (other.name, str(gil)))
                     self.give_order = None
                     other.next_check = self.crew.next_errand = 0.0      # it may have enough now
             self._gift_over()
@@ -626,12 +665,14 @@ def cheapest(shops):
 def load(data, zones):
     """catalogue.json for the shops in these zones, with number keys and a price for everything sold somewhere."""
     data["shops"] = [s for s in data["shops"] if s["zone"] in zones]
-    for part in ("spells", "scrolls", "gear", "sell", "names"):
+    for part in ("spells", "scrolls", "gear", "sell", "names", "auction", "stack", "all_names"):
         data[part] = {int(k): v for k, v in data[part].items()}
     for s in data["spells"].values():
         s["jobs"] = {int(k): v for k, v in s["jobs"].items()}
     for shop in data["shops"]:
         shop["stock"] = {int(k): v for k, v in shop["stock"].items()}
     data["sold"] = cheapest(data["shops"])
-    data["vendors"] = {s["npc"] for s in data["shops"]}
+    for part in ("counters", "guards"):
+        data[part] = [p for p in data[part] if p["zone"] in zones]
+    data["vendors"] = {s["npc"] for s in data["shops"] + data["guards"]} | {p["npc"] for p in data["people"].values()}
     return data

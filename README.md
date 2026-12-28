@@ -23,6 +23,9 @@ The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each gr
   and someone who deals damage. Otherwise the whole party decides, as above.
 - If a spell costs more than they have together, they can agree to save for it, and hunt what pays best until then.
 - Votes happen in chat: each says yes or no and why, one after another, the leader last.
+- When nothing is agreed, the leader asks what to do next and everyone votes: keep leveling, farm things to sell, camp a notorious monster, or do the nation's first mission. Each lasts 40 to 60 minutes (`aiplayer/goals.py`). Only what suits their level is offered.
+- In town they pick up the gil from earlier auction house sales, put up what sells better there than in a shop, for the price the server's auction bot pays, and get Signet (`aiplayer/town.py`). Free starter gear is never sold.
+- They can walk anywhere the navmeshes connect, about 100 zones. Asked about a place, they know its monsters' levels, how far it is and what it borders, and say whether it's a good idea.
 - If a person suggests something ("shouldn't you hunt in East Ronfaure?"), the AI player tells them it passed that on to the leader, by name.
   The party votes, and the person hears the result and who voted for and against.
 - The server owner (`owner` in `config.toml`) is obeyed without a vote: where to hunt, shopping, breaks, and which AI player gets the others' gil.
@@ -39,8 +42,8 @@ The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each gr
 
 ## What they can never do
 
-`aiplayer/net.py` has the full list of what may be sent to the game; everything else is refused. They can't trade with, sell to, mail or drop
-anything for people. Gil trades only work between the AI players, checked by character number. Chat can never be a `!` command.
+`aiplayer/net.py` has the full list of what may be sent to the game; everything else is refused. They can't trade with, mail or drop
+anything for people. What they put on the auction house is priced from the price list, never from what somebody says. Gil trades only work between the AI players, checked by character number. Chat can never be a `!` command.
 They never tell people what another player has, wears or is doing: the model isn't given it, and they can't use "check" on people. They know the level, job and gil
 of the other AI players in their own party, for talk among themselves only. They have no GM powers.
 `tests/` checks these rules.

@@ -67,6 +67,7 @@ class Crew:
         self.trip = None                # the open question or shopping trip
         self.errand = None              # the trip of one player who went shopping alone
         self.next_errand = 0.0
+        self.warned = None              # the zone it advised the owner against
         self.told = None                # (what, when): the owner's last order
         self.goal = None                # (player, item) they are saving for
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
@@ -228,14 +229,12 @@ class Partying:
     def _pass_idea_on(self, now, idea, zone, person, channel):
         """Puts a person's idea to the vote. Returns what has to be said to them, and the words that must be in it."""
         crew, leader = self.crew, self.leader
-        slug = next((s for s in self._hunting_zones() if self.world.title(s) == zone), None)
-        if idea == "hunt" and not slug:
-            return "I can only ask the party to hunt in " + ", ".join(self.world.title(s) for s in self._hunting_zones()) + ".", None
+        slug = self._titles().get(zone)
         if idea == "hunt" and slug == self.nav_zone and not crew.trip:
             return f"That's where we are now: {zone}. Come and say hello!", (zone,)
         if crew.trip:
             return "We're in the middle of another decision or trip right now. Ask me again in a few minutes.", None
-        what = {"hunt": f"go and hunt in {zone}", "shop": "go shopping in town", "rest": "take a break in town", "level": "go back to leveling"}[idea]
+        what = self._what_to_do(idea, slug)
         crew.trip = trip = self.new_question(now, f"{person} suggests that we {what}.")
         trip.idea, trip.zone, trip.person, trip.channel, trip.what = idea, slug, person, channel, what
         trip.votes, trip.voters = {}, 0
@@ -258,10 +257,11 @@ class Partying:
     def _obey(self, now, kind, zone, owner):
         """What the owner says happens without a vote. Returns the answer, and the words that must be in it."""
         crew, leader = self.crew, self.leader
-        slug = next((s for s in self._hunting_zones() if self.world.title(s) == zone), None)
-        if kind == "hunt" and not slug:
-            return "I'd like to, but I can only walk to " + ", ".join(self.world.title(s) for s in self._hunting_zones()) + ".", None
-        what = {"hunt": f"go and hunt in {zone}", "shop": "go shopping in town", "rest": "take a break in town", "level": "go back to leveling"}[kind]
+        slug = self._titles().get(zone)
+        if kind == "hunt" and self._judge(slug)[1] and crew.warned != slug:
+            crew.warned = slug
+            return f"I don't think {zone} is a good idea: {self._judge(slug)[0]}. Tell me again if you're sure, and we'll go.", (zone,)
+        what = self._what_to_do(kind, slug)
         if crew.told and crew.told[0] == what and now - crew.told[1] < 60:
             return f"Yes, {leader.name} already has us on it: we {what} now.", (leader.name,)
         crew.told = (what, now)
@@ -309,11 +309,7 @@ class Partying:
     def _idea_facts(self, trip):
         """What a voter should know about a person's idea."""
         if trip.idea == "hunt":
-            low, high = self.world.levels(trip.zone)
-            level = self._team_level()
-            judged = ("far too strong for you, and you would probably all die" if low > level + 4 else "a hard but fair challenge" if low > level + 1
-                      else "too weak to teach you much" if high < level - 2 else "about right for you")
-            return f"Monsters in {self.world.title(trip.zone)} are level {low} to {high}, and your party is level {level}: {judged}."
+            return self._about_place(trip.zone) + "."
         return {"shop": "You would sell loot and buy what you need.", "rest": "It would last ten minutes.", "level": "That is the party's main goal."}[trip.idea]
 
     def _carry_out(self, now, trip):
@@ -371,4 +367,35 @@ class Partying:
             self._tell(now, name, f"I saw you're looking for a party. I'm a level {self.me.level} {self.job_name()}. Do you want me to join you?", (str(self.me.level),))
 
     def _hunting_zones(self):
-        return [s for s in self.c["zones"] if self.world.monsters(s)]
+        """Everywhere it can walk to, towns included."""
+        return self.world.reach(self.c["home"])
+
+    def _titles(self):
+        return {self.world.title(s): s for s in self._hunting_zones()}
+
+    def _judge(self, slug):
+        """How a zone's monsters compare with the party: (words, too dangerous?)."""
+        low, high = self.world.levels(slug)
+        level = self._team_level()
+        if not high:
+            return "there are hardly any monsters there", False
+        words = ("far too strong for you, and you would probably all die" if low > level + 4 else "a hard but fair challenge" if low > level + 1
+                 else "too weak to teach you much" if high < level - 2 else "about right for you")
+        return f"monsters there are mostly level {low} to {high}: {words}, at level {level}", low > level + 4
+
+    def _about_place(self, slug):
+        """What this player knows about a zone, for the model."""
+        world, name = self.world, self.world.title(slug)
+        if slug == self.nav_zone:
+            facts = f"{name} is where you are now"
+        else:
+            way = world.way(self.nav_zone, slug, self.me.pos) if self.nav_zone else None
+            facts = f"{name}: " + ("you don't know a way there from here" if way is None else "it's the next zone" if len(way) == 1
+                                   else f"{len(way)} zones away, through " + ", ".join(world.title(line[2]) for line in way[:-1]))
+        beside = sorted({world.title(line[2]) for line in world.exits[slug]})
+        return f"{facts}; {self._judge(slug)[0]}; it borders " + ", ".join(beside)
+
+    def _what_to_do(self, kind, slug):
+        if kind == "hunt":
+            return f"{'go and hunt in' if self.world.monsters(slug) else 'go to'} {self.world.title(slug)}"
+        return {"shop": "go shopping in town", "rest": "take a break in town", "level": "go back to leveling"}[kind]

@@ -16,14 +16,12 @@ goal_level = 25                # when everyone in a party has reached it, they g
 
 # One group per city. The leader picks the monsters and breaks ties; the others follow and help.
 # hunting: up to this level (the lowest in the party), hunt here. zones: where they live and hunt.
-# visits: other places they will walk to when they join a person there.
 [[groups]]
 city = "San d'Oria"
 leader = "AIbert"
 home = "southern_san_doria"
 hunting = [[6, "west_ronfaure"], [13, "la_theine_plateau"], [75, "valkurm_dunes"]]
 zones = ["southern_san_doria", "northern_san_doria", "port_san_doria", "west_ronfaure", "east_ronfaure", "la_theine_plateau", "valkurm_dunes"]
-visits = ["konschtat_highlands", "north_gustaberg", "south_gustaberg"]
 
 [[groups]]
 city = "Bastok"
@@ -31,7 +29,6 @@ leader = "AIdric"
 home = "bastok_mines"
 hunting = [[6, "south_gustaberg"], [13, "konschtat_highlands"], [75, "valkurm_dunes"]]
 zones = ["bastok_mines", "bastok_markets", "port_bastok", "south_gustaberg", "north_gustaberg", "konschtat_highlands", "valkurm_dunes"]
-visits = ["la_theine_plateau", "west_ronfaure", "east_ronfaure"]
 
 [[groups]]
 city = "Windurst"

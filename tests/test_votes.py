@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aiplayer.shopping import Shopping, decide
 from aiplayer.atlas import Atlas, grid
-from aiplayer.intent import INTENTS, WHERE, about_others, place, question, really_others, gil_order
+from aiplayer.intent import INTENTS, WHERE, about_others, place, question, really_others, gil_order, place, GO_THERE, WHAT_IF
 from aiplayer.party import NEEDS_PARTY, Crew, answer_invite, can_fight_on
 
 
@@ -127,6 +127,22 @@ class ShoppingAlone(unittest.TestCase):
     def test_three_different_players(self):
         self.assertFalse(can_fight_on([self.WAR, self.WHM]))
         self.assertTrue(can_fight_on([self.WAR, self.WHM, self.WAR]))
+
+
+class Places(unittest.TestCase):
+    ZONES = ["Valkurm Dunes", "West Ronfaure", "Lower Jeuno", "Jugner Forest", "Ghelsba Outpost"]
+
+    def test_named_places(self):
+        for text, want in [("go to dunes with me", "Valkurm Dunes"), ("valkrum is nice", "Valkurm Dunes"), ("lets go to jeuno", "Lower Jeuno"),
+                           ("the outpost by west ronfaure", "West Ronfaure"), ("what are you doing", None), ("nice forest", None)]:
+            self.assertEqual(place(text, self.ZONES), want, text)
+
+    def test_what_if_is_not_an_order(self):
+        for text in ("if you were level 15 would you go to dunes with me ?", "how long would you do that for ?", "did you think about going to the outpost"):
+            self.assertTrue(WHAT_IF.search(text), text)
+        for text in ("shouldnt you go to la theine", "lets go to jeuno", "go hunt in the dunes"):
+            self.assertFalse(WHAT_IF.search(text), text)
+        self.assertTrue(GO_THERE.search("lets all go to jeuno"))
 
 
 class Owner(unittest.TestCase):

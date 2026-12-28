@@ -69,9 +69,10 @@ def main():
     catalogue = (HERE / "catalogue.json").read_text()
     players = []
     config["atlas"], config["whereabouts"] = Atlas(server), Whereabouts(config.pop("db_user", None), config.pop("db_password", None))
+    world = World(server, None)
     for group in config.pop("groups"):
-        # Zones and shops are per city
-        world, shops = World(server, group["zones"] + group.get("visits", [])), load(json.loads(catalogue), group["zones"])
+        # They can walk anywhere, but shop in their own city
+        shops = load(json.loads(catalogue), group["zones"])
         members = [Player(config | group | p, tables, world, brain, shops) for p in everyone if p["city"] == group["city"] and (not args.names or p["name"] in args.names)]
         if config.get("party") and len(members) > 1:
             Crew(members, next((p for p in members if p.name == group["leader"]), members[0]))

@@ -2,6 +2,7 @@
 
 Small models are bad at staying in character and choosing an action at the same time.
 """
+import difflib
 import re
 
 INTENTS = {
@@ -40,6 +41,11 @@ EXAMPLES = [
     ("what monsters do you kill here?", "talk", "none"),
     ("how is your exp coming along?", "talk", "none"),
     ("get back to killing stuff", "level", "none"),
+    ("if you were a higher level would you come to Jugner Forest with me?", "talk", "none"),
+    ("did you ever think about going to Jugner Forest?", "talk", "none"),
+    ("how long are you going to do that for?", "talk", "none"),
+    ("is Jugner Forest a good place for us?", "talk", "none"),
+    ("lets all go to Jugner Forest", "hunt", "other"),
     ("could you come heal me, i need a white mage", "join", "none"),
 ]
 
@@ -80,13 +86,13 @@ def about_others(text, me, names):
     return bool(STATS.search(text) and (said & known or any(w + "s" in said for w in known if len(w) > 3)))
 
 
-def question(text, before, zones):
+def question(text, before, zones=()):
     """(system, messages, schema) that classify `text`. `before` is what the AI player said last."""
     schema = {"type": "object", "required": ["wants", "place"], "properties": {
         "wants": {"type": "string", "enum": list(INTENTS)}, "place": {"type": "string", "enum": ["none", "other", *zones]}}}
     system = ("Someone in an online game writes to an AI player who is in a party with other AI players. Say what they want.\n"
               + "\n".join(f"{k}: {v}" for k, v in INTENTS.items())
-              + "\nA question about a place, or asking for information, is talk. Telling or asking the party to go somewhere, or saying another place is better, is hunt.\n"
+              + "\nA question about a place, or asking for information, is talk. What if questions and asking what they think of a place are talk too. Telling or asking the party to go somewhere now, or saying another place is better, is hunt.\n"
               "'place' is only for hunt: the place they mean, 'other' if it isn't in the list. Otherwise 'none'.")
     messages = []
     for said, wants, place in EXAMPLES:
@@ -95,18 +101,40 @@ def question(text, before, zones):
     return system, messages, schema
 
 
+def places(text, zones):
+    """The zones named in the text, surest first, without needing the model. Knows short names and small typos."""
+    text = " " + re.sub(r"[^a-z0-9 ]", "", text.lower().replace("-", " ")) + " "
+    plain = {title: re.sub(r"[^a-z0-9 ]", "", title.lower().replace("-", " ")) for title in zones}
+    owners = {}
+    for title, words in plain.items():
+        for word in set(words.split()):
+            owners.setdefault(word, []).append(title)
+    single = {w: t[0] for w, t in owners.items() if len(t) == 1 and len(w) > 4 and w not in VAGUE}
+    said = [w for w in text.split() if len(w) > 4]
+    found = [t for t in sorted(plain, key=lambda t: -len(plain[t])) if f" {plain[t]} " in text]
+    found += [t for t in zones if any(f" {w} " in text for w in SHORT.get(t, ()))]
+    found += [single[w] for w in said if w in single]
+    if not found:
+        found = [single[m] for w in said if len(w) > 5 and w not in owners for m in difflib.get_close_matches(w, single, 1, 0.84)]
+    return list(dict.fromkeys(found))
+
+
 def place(text, zones):
-    """The zone named in the text, without needing the model: {title: distinctive words}."""
-    text = text.lower().replace("'", "")
-    for title in zones:
-        words = title.lower().replace("'", "")
-        if words in text or any(w in text for w in SHORT.get(title, ())):
-            return title
-    return None
+    return next(iter(places(text, zones)), None)
 
 
-SHORT = {"La Theine Plateau": ("la theine", "latheine", "theine"), "Valkurm Dunes": ("valkurm", "dunes"),
-         "East Ronfaure": ("e ronfaure", "e. ronfaure"), "West Ronfaure": ("w ronfaure", "w. ronfaure"),
-         "North Gustaberg": ("n gustaberg", "n. gustaberg"), "South Gustaberg": ("s gustaberg", "s. gustaberg"), "Konschtat Highlands": ("konschtat", "highlands"),
-         "East Sarutabaruta": ("e saruta", "e. saruta", "east saruta"), "West Sarutabaruta": ("w saruta", "w. saruta", "west saruta"),
-         "Tahrongi Canyon": ("tahrongi", "canyon"), "Buburimu Peninsula": ("buburimu", "peninsula")}
+# "What if" questions want an opinion, not a trip
+WHAT_IF = re.compile(r"\bif (you|u|we|i) (were|was|are|r|had|got|get|hit|reach)\b|\bwould (you|u) (ever|like|want|rather|go)\b|"
+                     r"\b(did|have|do) (you|u) (ever |guys )?(think|thought|consider\w*|been|go|gone|like|know)\b|\bhow (long|far|hard|dangerous)\b|\bwhat (level|lvl)\b", re.I)
+
+# "go to jeuno": no need to ask the model
+GO_THERE = re.compile(r"^\W*(ok |now |please |lets |let's |you should |all of you |everyone )*(all )?(go|head|move|travel|walk|run)( over| back)? (to|hunt in|and hunt in)\b", re.I)
+
+VAGUE = {"upper", "lower", "north", "south", "inner", "outer", "outpost", "tower", "forest", "desert", "island", "castle", "caves", "mines", "woods", "waters", "walls",
+         "markets", "garden", "plateau", "highlands", "mountains", "shrine", "temple", "ruins", "tunnel", "passage", "grounds", "champaign", "hall", "quarters", "eastern", "western"}
+SHORT = {"La Theine Plateau": ("la theine", "latheine"), "Valkurm Dunes": ("dunes",), "East Ronfaure": ("e ronfaure",), "West Ronfaure": ("w ronfaure", "west ron", "ronfaure"),
+         "North Gustaberg": ("n gustaberg",), "South Gustaberg": ("s gustaberg", "gustaberg"), "Konschtat Highlands": ("highlands",),
+         "East Sarutabaruta": ("e saruta", "east saruta", "e sarutabaruta", "saruta"), "West Sarutabaruta": ("w saruta", "west saruta", "w sarutabaruta"),
+         "Tahrongi Canyon": ("canyon",), "Southern San d'Oria": ("sandy", "san doria", "sandoria", "s sandy"), "Northern San d'Oria": ("n sandy",),
+         "Bastok Markets": ("bastok",), "Windurst Woods": ("windurst", "windy"), "Lower Jeuno": ("jeuno",), "Crawlers Nest": ("nest", "crawler nest"),
+         "Garlaige Citadel": ("citadel",), "Qufim Island": ("qufim",), "Ghelsba Outpost": ("ghelsba",), "Yuhtunga Jungle": ("yhuntunga",)}

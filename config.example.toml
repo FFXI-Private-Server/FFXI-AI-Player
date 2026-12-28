@@ -9,6 +9,8 @@ model = "llama3.1:latest"
 wait_for_raise = 30            # seconds before going back to the home point
 accept_party = true            # invites from people
 party = true                   # each group plays together as one party, six at most
+owner = ""                     # the server owner's name: they do what this person says, without a vote
+owner_account = 0              # the owner's game account number. A character with that name on another account is not obeyed.
 max_zones_apart = 3            # they don't join, or stay with, people further away than this
 goal_level = 25                # when everyone in a party has reached it, they go back to town
 

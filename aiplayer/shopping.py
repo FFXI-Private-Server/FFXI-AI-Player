@@ -60,6 +60,7 @@ class Shopping:
     """The part of Player that looks after its gear, spells and gil."""
 
     asked_for = None
+    give_order = None                   # gil the server owner told it to hand over
     gift = None                         # a trade in progress: [other player, gil, step, since]
 
     def _shopping_reset(self):
@@ -532,6 +533,8 @@ class Shopping:
                 self.send(TRADE_ANSWER, struct.pack("<IHH", TRADE_ACCEPT, 0, 0))
                 self.gift = [other, gil, "wait", now]
             return True
+        if self.give_order:
+            return self._hand_over(now)
         trip = self.crew.trip if self.team else None
         if not trip or not trip.short or trip.giver or self.name in trip.short or self.nav_zone != trip.stop["zone"]:
             return False
@@ -551,11 +554,31 @@ class Shopping:
         self.send(TRADE_REQUEST, struct.pack("<IHH", other.me.id, other.me.index, 0))
         return True
 
+    def _hand_over(self, now):
+        """Does what the owner said: walks up to the teammate and trades the gil."""
+        order = self.give_order
+        other, gil = order["to"], min(order["gil"], self.me.gil)
+        if now > order["until"] or gil < 1 or other not in self.team or not other.online:
+            log.info("couldn't give %s the gil", other.name)
+            self.give_order = None
+            self.report = (order["owner"], order["channel"], f"I couldn't give {other.name} the gil. We didn't get together in time.", (other.name,))
+            return False
+        busy = other.gift or other.target or other.me.dead or any(p.gift and p.gift[0] is other for p in self.team)
+        if busy or other.me.zone != self.me.zone or other.me.id not in self.me.entities:
+            return False
+        if distance(other.me.pos, self.me.pos) > 4:
+            if not self.path:
+                self._go(other.me.pos)
+            return False
+        self.path = []
+        self.gift = [other, gil, "ask", now]
+        self.send(TRADE_REQUEST, struct.pack("<IHH", other.me.id, other.me.index, 0))
+        return True
+
     def _accept_gil(self, now):
         """A teammate opened a trade."""
-        trip = self.crew.trip if self.team else None
-        other = next((p for p in self.team if p.name == trip.giver), None) if trip else None
-        if not other or other.me.id != self.net.asked_by:
+        other = next((p for p in self.team if p.gift and p.gift[0] is self and p.me.id == self.net.asked_by), None)
+        if not other or self.gift:
             return self.send(*TRADE_CANCEL)
         self.gift = [other, 0, "open", now]
         self.send(TRADE_ANSWER, struct.pack("<IHH", TRADE_START, 0, 0))
@@ -571,6 +594,10 @@ class Shopping:
                 log.info("gave %s %d gil", other.name, gil)
                 self._remember(f"gave {other.name} {gil} gil")
                 self.counts["gil_shared"] += gil
+                if self.give_order and self.give_order["to"] is other:
+                    self.report = (self.give_order["owner"], self.give_order["channel"], f"Done, I gave {other.name} {gil} gil.", (other.name, str(gil)))
+                    self.give_order = None
+                    other.next_check = self.crew.next_errand = 0.0      # it may have enough now
             self._gift_over()
         elif state not in (0, 2, 3):
             log.info("the trade with %s was called off (%d)", other.name, state)

@@ -25,6 +25,8 @@ The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each gr
 - Votes happen in chat: each says yes or no and why, one after another, the leader last.
 - If a person suggests something ("shouldn't you hunt in East Ronfaure?"), the AI player tells them it passed that on to the leader, by name.
   The party votes, and the person hears the result and who voted for and against.
+- The server owner (`owner` in `config.toml`) is obeyed without a vote: where to hunt, shopping, breaks, and which AI player gets the others' gil.
+  A character with the owner's name counts only if it is on `owner_account`. Even the owner gets no gil or items.
 - People come first: if someone asks for help or needs a party, an AI player leaves its own party to join them, and goes back afterwards.
   Without a party they turn on the looking-for-party flag and play alone until somebody invites them.
 - Each group is its own party of six at most. They never join alliances or each other's groups.

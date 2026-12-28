@@ -15,6 +15,7 @@ import struct
 import time
 
 from .brain import clean
+from .intent import about_others
 
 log = logging.getLogger("party")
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
@@ -66,6 +67,7 @@ class Crew:
         self.trip = None                # the open question or shopping trip
         self.errand = None              # the trip of one player who went shopping alone
         self.next_errand = 0.0
+        self.told = None                # (what, when): the owner's last order
         self.goal = None                # (player, item) they are saving for
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
         self.wins, self.waiting_since = 0, None
@@ -105,6 +107,7 @@ class Partying:
     helping = None                      # {"name", "since", "joined", "alone"}: the person it plays with
     seeking = False
     unpartied_since = apart_since = None
+    everyone = ()                       # all AI players, of every group
     leave_at = report = offer = far_since = None
 
     @property
@@ -243,6 +246,66 @@ class Partying:
             return f"I'm the party leader. I'm asking the others now whether we should {what}, and we'll vote.", ("leader", "vote")
         return f"I passed that on to {leader.name}, our party leader. The party will vote on whether to {what}.", (leader.name, "leader")
 
+    # ---- the server owner ----
+
+    def _is_owner(self, name):
+        """The name alone isn't proof: a character called that has to be on the owner's account.
+        Without such a character, the message can only come from the owner's page on the website."""
+        if not self.c.get("owner") or name != self.c["owner"]:
+            return False
+        return self.c["whereabouts"].account(name) in (0, self.c.get("owner_account") or 0)
+
+    def _obey(self, now, kind, zone, owner):
+        """What the owner says happens without a vote. Returns the answer, and the words that must be in it."""
+        crew, leader = self.crew, self.leader
+        slug = next((s for s in self._hunting_zones() if self.world.title(s) == zone), None)
+        if kind == "hunt" and not slug:
+            return "I'd like to, but I can only walk to " + ", ".join(self.world.title(s) for s in self._hunting_zones()) + ".", None
+        what = {"hunt": f"go and hunt in {zone}", "shop": "go shopping in town", "rest": "take a break in town", "level": "go back to leveling"}[kind]
+        if crew.told and crew.told[0] == what and now - crew.told[1] < 60:
+            return f"Yes, {leader.name} already has us on it: we {what} now.", (leader.name,)
+        crew.told = (what, now)
+        for p in crew.players:
+            p.asked_to_vote = None
+        trip = self.new_question(now, f"{owner}, the server owner, told us to {what}")
+        trip.idea, trip.zone, trip.person, trip.what, trip.votes = kind, slug, owner, what, {}
+        crew.trip = None
+        self._carry_out(now, trip)
+        log.info("the owner's order: %s", what)
+        self._say_to_party(now, f"{owner}, the server owner, told us to {what}. {leader.name} leads the way.", (owner,), urgency=0)
+        if leader is self:
+            return f"Yes, I'm the leader and I'm on it: we {what} now.", ("leader",)
+        return f"Yes! I told {leader.name}, our leader, and we {what} now.", (leader.name,)
+
+    def _give_as_told(self, now, owner, channel, name, amount):
+        """The owner wants gil to go to one of the AI players."""
+        other = next((p for p in self.everyone if p.name == name), None)
+        if name == self.name:
+            wants = [(self.shops["sold"][i], self.shops["names"].get(i)) for _, i, kind in self._wants() if kind == "scroll"]
+            needs = f" The {wants[0][1]} costs {wants[0][0]}." if wants else ""
+            return self._tell(now, owner, f"Thank you! I have {self.me.gil} gil now.{needs}", (str(self.me.gil), *([str(wants[0][0])] if wants else [])), channel)
+        if not other or other not in self.team:
+            city = other.c["city"] if other else "another city"
+            return self._tell(now, owner, f"{name} is with the {city} group, too far away for me to trade. Its own party can give it gil.", (name, city), channel)
+        gil = min(amount or self.me.gil, self.me.gil)
+        if gil < 1:
+            return self._tell(now, owner, f"I would, but I have no gil to give {name}.", (name,), channel)
+        self.give_order = {"to": other, "gil": gil, "until": now + 600, "owner": owner, "channel": channel}
+        log.info("the owner's order: give %s %d gil", name, gil)
+        self._tell(now, owner, f"Yes, I'll give {name} {gil} gil as soon as we're standing together.", (name, str(gil)), channel)
+
+    def _report_on(self, now, owner, channel, text):
+        """The owner may ask how the AI players are doing."""
+        if not about_others(text, self.name, self.c["ai_names"]):
+            return False
+        asked = [p for p in self.everyone if p is not self and re.search(rf"\b{p.name}s?\b", text, re.I) and p.online]
+        if not asked:
+            return False
+        self.talking_to[owner] = now
+        for p in asked[:3]:
+            self._tell(now, owner, f"{p.name}: level {p.me.level} {p.job_name()}, {p.me.gil} gil, {p.me.hpp}% health, at {p._where()}.", None, channel)
+        return True
+
     def _idea_facts(self, trip):
         """What a voter should know about a person's idea."""
         if trip.idea == "hunt":
@@ -253,19 +316,23 @@ class Partying:
             return f"Monsters in {self.world.title(trip.zone)} are level {low} to {high}, and your party is level {level}: {judged}."
         return {"shop": "You would sell loot and buy what you need.", "rest": "It would last ten minutes.", "level": "That is the party's main goal."}[trip.idea]
 
+    def _carry_out(self, now, trip):
+        crew = self.crew
+        if trip.idea == "shop":
+            crew.trip = trip
+            trip.idea, trip.going = None, True
+        elif trip.idea == "level":
+            crew.order = crew.goal = None
+        else:
+            crew.order = {"kind": trip.idea, "zone": trip.zone, "until": now + ORDER_TIME[trip.idea]}
+        self.leader.path, self.leader.exit = [], None
+
     def _settle_idea(self, now, trip, agreed, count, tie):
         """The leader, after the vote."""
         crew = self.crew
         crew.trip = None
         if agreed:
-            if trip.idea == "shop":
-                crew.trip = trip
-                trip.idea, trip.going = None, True
-            elif trip.idea == "level":
-                crew.order = crew.goal = None
-            else:
-                crew.order = {"kind": trip.idea, "zone": trip.zone, "until": now + ORDER_TIME[trip.idea]}
-            self.path, self.exit = [], None
+            self._carry_out(now, trip)
         decision = f"we will {trip.what}" if agreed else f"we will not {trip.what} now"
         self._say_to_party(now, f"{'It was a tie, so I decide as leader: ' if tie else 'The vote is in: '}{decision}.", fallback=f"OK, {decision}.")
         sides = [" and ".join(filter(None, [", ".join(names[:-1]), *names[-1:]])) for names in ([n for n, v in trip.votes.items() if v], [n for n, v in trip.votes.items() if not v])]

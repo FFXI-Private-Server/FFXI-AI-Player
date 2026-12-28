@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aiplayer.shopping import Shopping, decide
 from aiplayer.atlas import Atlas, grid
-from aiplayer.intent import INTENTS, WHERE, about_others, place, question, really_others
+from aiplayer.intent import INTENTS, WHERE, about_others, place, question, really_others, gil_order
 from aiplayer.party import NEEDS_PARTY, Crew, answer_invite, can_fight_on
 
 
@@ -127,6 +127,31 @@ class ShoppingAlone(unittest.TestCase):
     def test_three_different_players(self):
         self.assertFalse(can_fight_on([self.WAR, self.WHM]))
         self.assertTrue(can_fight_on([self.WAR, self.WHM, self.WAR]))
+
+
+class Owner(unittest.TestCase):
+    AI = ["AIbert", "AIpopo", "AImee"]
+
+    def test_gil_orders(self):
+        said = "i dont want your gil i want you to give your gil to aipopo so they can go get scroll"
+        self.assertEqual(gil_order(said, self.AI), ("AIpopo", None))
+        self.assertEqual(gil_order("give 50 gil to AImee", self.AI), ("AImee", 50))
+        self.assertEqual(gil_order("aibert give aimee all your gil", self.AI), ("AImee", None))
+        for text in ("give me your gil", "give Bob your gil", "how much gil does aipopo have", "AIbert give me 100 gil"):
+            self.assertIsNone(gil_order(text, self.AI), text)
+
+    def test_the_name_alone_is_not_enough(self):
+        from aiplayer.party import Partying
+        def obeyed(account, name="Boss", owner="Boss"):
+            p = type("P", (Partying,), {})()
+            p.c = dict(owner=owner, owner_account=7, whereabouts=type("W", (), dict(account=lambda self, n: account))())
+            return p._is_owner(name)
+        self.assertTrue(obeyed(7))              # the owner's own character
+        self.assertTrue(obeyed(0))              # no such character: it came from the website's admin page
+        self.assertFalse(obeyed(8))             # someone else made a character with that name
+        self.assertFalse(obeyed(None))          # couldn't be checked
+        self.assertFalse(obeyed(7, name="Bob"))
+        self.assertFalse(obeyed(0, name="", owner=""))
 
 
 class Privacy(unittest.TestCase):

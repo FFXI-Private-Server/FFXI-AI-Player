@@ -60,17 +60,25 @@ class Whereabouts:
         self.login = (user, password) if user else None
 
     def zone(self, name):
+        row = self._look("IF(pos_zone = 0, pos_prevzone, pos_zone)", name)
+        return row and int(row[0])
+
+    def account(self, name):
+        """The account number of a character, 0 if there is no such character, None if that can't be found out."""
+        row = self._look("accid", name, missing=(0,))
+        return row and int(row[0])
+
+    def _look(self, what, name, missing=None):
         if not self.login:
             return None
         try:
             db = pymysql.connect(host="127.0.0.1", user=self.login[0], password=self.login[1], database="xidb", connect_timeout=2, read_timeout=2)
             try:
                 with db.cursor() as c:
-                    c.execute("SELECT IF(pos_zone = 0, pos_prevzone, pos_zone) FROM chars WHERE charname = %s", (name,))
-                    row = c.fetchone()
-                    return row and int(row[0])
+                    c.execute(f"SELECT {what} FROM chars WHERE charname = %s", (name,))
+                    return c.fetchone() or missing
             finally:
                 db.close()
         except pymysql.MySQLError as e:
-            log.warning("could not look up where %s is: %s", name, e)
+            log.warning("could not look up %s: %s", name, e)
             return None

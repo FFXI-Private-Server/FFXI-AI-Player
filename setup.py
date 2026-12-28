@@ -7,6 +7,7 @@ Running it again only adds players from the list below that are missing from con
 """
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -82,11 +83,14 @@ def main():
         login, password = (old["login"], old["password"]) if old else create(c, city, name, race, face, size, job)
         text += "\n[[players]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in dict(
             name=name, city=city, login=login, password=password, persona=persona).items())
+    for key in ("owner", "owner_account"):
+        if key in old_config:
+            text = re.sub(rf"^{key} = \S+", lambda _: f"{key} = {json.dumps(old_config[key])}", text, flags=re.M)
     # A login that can only look up which zone a character is in
     password = old_config.get("db_password") or secrets.token_urlsafe(18)
     c.execute("CREATE OR REPLACE USER 'aiplayer'@'127.0.0.1' IDENTIFIED BY %s", (password,))
-    c.execute(f"GRANT SELECT (charname, pos_zone, pos_prevzone) ON {DB}.chars TO 'aiplayer'@'127.0.0.1'")
-    text = text.replace("[[groups]]", f'db_user = "aiplayer"              # can only read names and zones\ndb_password = {json.dumps(password)}\n\n[[groups]]', 1)
+    c.execute(f"GRANT SELECT (charname, accid, pos_zone, pos_prevzone) ON {DB}.chars TO 'aiplayer'@'127.0.0.1'")
+    text = text.replace("[[groups]]", f'db_user = "aiplayer"              # can only read names, zones and account numbers\ndb_password = {json.dumps(password)}\n\n[[groups]]', 1)
     part = config.with_suffix(".new")
     part.unlink(missing_ok=True)
     with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:

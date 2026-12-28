@@ -77,6 +77,9 @@ def main():
             Crew(members, next((p for p in members if p.name == group["leader"]), members[0]))
         players += members
 
+    for p in players:
+        p.everyone = players
+
     def finish(*_):
         stop.set()
         for p in players:

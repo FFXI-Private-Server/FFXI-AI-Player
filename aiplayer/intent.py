@@ -52,6 +52,21 @@ STATS = re.compile(r"\b(gil|money|rich|poor|gear|wear\w*|equip\w*|weapon|armou?r
                    r"where|location|pos|position)\b|\b(what|how much|how many)\b.*\b(have|has|got|own|carry\w*)\b", re.I)
 
 
+GIVE = re.compile(r"\b(give|hand|pass|send|trade|lend|donate|transfer)\b.*\b(gil|money)\b|\b(gil|money)\b.*\b(give|hand|pass|send|trade|lend|donate|transfer)\b", re.I)
+
+
+def gil_order(text, ai_names):
+    """(who should get gil, how much or None for all) if the text says to give gil to an AI player, else None."""
+    if not GIVE.search(text):
+        return None
+    names = "|".join(map(re.escape, ai_names))
+    found = re.search(rf"\bto\s+({names})\b", text, re.I) or re.search(rf"\b(?:give|hand|pass|send|lend)\s+({names})\b", text, re.I)
+    if not found:
+        return None
+    amount = re.search(r"\b(\d{1,7})\s*(?:gil|g)\b", text, re.I)
+    return next(n for n in ai_names if n.lower() == found[1].lower()), int(amount[1]) if amount else None
+
+
 def really_others(text):
     """The model likes to call questions about the AI player itself "others"; this checks its answer."""
     text = re.sub(r"\b(do|did|can|could|would|will|have) (you|u) (know|tell|see|find out|say|check|heard?|guess)\b", "", text, flags=re.I)

@@ -23,7 +23,7 @@ HEADER = 28
 ALLOWED = {
     0x00A: "enter zone", 0x00C: "zone loaded", 0x00D: "leaving zone", 0x011: "zone entered",
     0x015: "position", 0x016: "ask about an entity", 0x01A: "action", 0x036: "hand a mission item to an NPC", 0x037: "use an item on itself", 0x03A: "sort own bag", 0x042: "pass on treasure", 0x04D: "take mail", 0x04E: "auction house", 0x050: "equip own gear",
-    0x05B: "end cutscene", 0x05E: "zone line", 0x061: "ask own status", 0x06E: "party invite", 0x06F: "leave party",
+    0x05B: "end cutscene", 0x05E: "zone line", 0x061: "ask own status", 0x06E: "party invite", 0x06F: "leave party", 0x070: "break up its own party",
     0x074: "answer party invite", 0x077: "level sync", 0x083: "buy from a shop", 0x084: "ask a shop's price", 0x085: "sell to a shop", 0x0B5: "chat", 0x0B6: "tell", 0x0D2: "where the party is on the map", 0x0DC: "own config",
     0x0DD: "check", 0x0E0: "search comment", 0x0E7: "log out", 0x0E8: "rest", 0x100: "change jobs",
 }

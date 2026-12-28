@@ -50,3 +50,24 @@ class Mages(unittest.TestCase):
         self.assertFalse(p._someone_in_front(mob))
         p.me.entities[2].status = 1
         self.assertTrue(p._someone_in_front(mob))
+
+
+class LoggingOut(unittest.TestCase):
+    def out(self, people=1, lead=True, all_go=True):
+        p = leader()
+        p.stopping, p.sent, p.net = True, [], NS(closed=False)
+        p.crew.players[1].stopping, p.crew.players[1].online = all_go, True
+        p.me.party = {1: Member(1, name=p.name, leader=lead), 2: Member(2, name="[AI]Kuku")}
+        p.me.party_others = [p.me.party[2]] + [Member(50 + i, name=f"Person{i}") for i in range(people)]
+        p.send = lambda kind, body=b"": p.sent.append(kind)
+        p._out_of_party()
+        return p.sent
+
+    def test_leader_breaks_it_up(self):
+        self.assertEqual(self.out(), [0x070])
+        self.assertEqual(self.out(people=0), [0x070])
+
+    def test_others_leave(self):
+        self.assertEqual(self.out(lead=False), [0x06F])
+        self.assertEqual(self.out(people=2), [0x06F])      # they keep their party
+        self.assertEqual(self.out(all_go=False), [0x06F])

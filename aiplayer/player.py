@@ -143,8 +143,12 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         if self.me.status == ENGAGED:
             self.action(0x04, self.me)
         end = time.monotonic() + 55  # leaving takes about 30 seconds, as in the real game
-        asked = 0.0
+        asked = left = 0.0
+        tries = 0
         while not self.net.closed and time.monotonic() < end:
+            if self.me.in_party and tries < 5 and time.monotonic() - left > 2:
+                left, tries = time.monotonic(), tries + 1
+                self._out_of_party()
             if time.monotonic() - asked > 5:
                 # Asked again now and then, because a fight can cancel it
                 asked = time.monotonic()
@@ -153,6 +157,17 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             time.sleep(TICK)
             self.net.receive()
         log.info("logged out" if self.net.closed else "no log-out answer; the server will drop the connection")
+
+    def _out_of_party(self):
+        """Before logging out. When the whole group goes, the leader breaks the party up: the server would keep a last person
+        in a party of one, where they can't get invites. Two or more people keep their party."""
+        me = self.me
+        mine = me.id in me.party and me.party[me.id].leader
+        people = [m for m in me.party_others if m.name not in self.c["ai_names"]]
+        everyone = all(p.stopping or not p.online for p in self.crew.players)
+        over = mine and everyone and len(people) < 2
+        log.info("breaking up the party" if over else "leaving the party")
+        self.send(0x070 if over else 0x06F, bytes(4))
 
     def send(self, kind, body=b""):
         self.net.send(kind, body)
@@ -176,8 +191,9 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
                 self.leaving_at, self.exit = 0.0, None
             return
         self._speak(now)
-        self._keep_company(now)
-        self._host(now)
+        if not self.leaving_since:
+            self._keep_company(now)
+            self._host(now)
         self._ask_to_join(now)
         self._answer_call(now)
         self._sync_levels(now)

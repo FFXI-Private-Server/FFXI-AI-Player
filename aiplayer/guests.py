@@ -387,10 +387,11 @@ class Guests:
         if order["kind"] == "stay":
             self.path = []
             return True
+        self.following = order["who"]
+        self._look_at_map(time.monotonic())     # out of sight, only the map says where they are
         if self.path:
             self._walk(dt)
         if not self.path:
-            self.following = order["who"]
             self._follow(time.monotonic())
         return True
 

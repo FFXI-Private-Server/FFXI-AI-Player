@@ -192,6 +192,15 @@ class Joining(unittest.TestCase):
         self.boss._host(self.now + 120)
         self.assertTrue(healer.free and not self.crew.company)
 
+    def test_the_leader_looks_up_where_the_person_is(self):
+        looked, boss = [], self.boss
+        boss._gather = boss._follow = lambda now: None
+        boss._look_at_map = lambda now: looked.append(boss.following)
+        boss.path = []
+        self.crew.order = {"kind": "follow", "zone": None, "who": 50, "until": self.now + 100}
+        self.assertTrue(boss._attend(0.4))
+        self.assertEqual(looked, [50])
+
     def test_no(self):
         self.flag_seen()
         self.assertTrue(self.boss._answered(self.now, "Bob", "no thanks", 3))

@@ -29,6 +29,12 @@ TAKE = re.compile(r"\b(i'?ll|i will|let me|i can|i wanna|i want to|i'?m|i am)\s+
 STOP = re.compile(r"\b(don'?t|do not|stop|no more|quit|no)\s+(the\s+)?pull(ing|s)?\b|\bhold (the )?pulls?\b", re.I)
 PULL = re.compile(r"\b(start|keep|go|please|you|someone|somebody|can|need|lets|let'?s)\b.{0,20}\bpull(ing|er|s)?\b|^\W*pull\b", re.I)
 GIVE = re.compile(r"\b(you|should|can|be|is|go|please)?\s*\b(tank|pull|heal)(er|s|ing)?\b", re.I)
+WHO = re.compile(r"\bwho('?s| is| will| can| does)?\s+(the\s+|our\s+|gonna\s+|going to\s+)?(tank|pull|heal)(s|er|ing)?\b|\b(what|who)\b.{0,12}\b(roles|jobs)\b", re.I)
+READY = re.compile(r"^\W*((i'?m|im|i am|we'?re|we are|all|ok|okay)\s+)*(ready|rdy|next( one)?|bring it|another( one)?)\W*$", re.I)
+WHAT = re.compile(r"\bpull(?:ing)?\s+(?:us\s+|me\s+)?(?:(?:a|an|the|that|some|one|another|more|of|those|these)\s+)*([a-z][a-z' ]{2,30})", re.I)
+NOT_A_MONSTER = {"please", "plz", "pls", "now", "again", "one", "more", "for", "from", "here", "something", "anything", "stuff", "mobs", "mob", "monster", "monsters", "next", "when", "and", "then", "with", "them", "him", "her", "it", "to", "back", "everything", "guys", "man", "bro", "already"}
+SHORT = {"mandy": "mandragora", "quadavs": "quadav", "goblins": "goblin", "gobbies": "goblin", "gobby": "goblin", "bunny": "hare"}
+CHASED = re.compile(r"\bchased by (?:an? |the )?([A-Z][\w' -]+?)(?:\s+at\b|[!.:(]|$)")
 NAMES = {"tank": "tank", "pull": "puller", "heal": "healer"}
 
 
@@ -53,11 +59,13 @@ def assign(members, claims=None):
 
 
 def order_of(text, ai_names):
-    """What a person says about the roles: ("take", role), ("give", role, AI name), "stop", "pull" or None."""
+    """What a person says about the roles: ("take", role), ("give", role, AI name), "stop", "who", ("pull", what or None) or None."""
     if len(text.split()) > 12:
         return None
     if STOP.search(text):
         return "stop"
+    if WHO.search(text):
+        return "who"
     if "?" in text and not re.search(r"\b(can|could|will|would) (you|someone|somebody)\b", text, re.I):
         return None
     took = TAKE.search(text)
@@ -67,7 +75,22 @@ def order_of(text, ai_names):
     gave = GIVE.search(text)
     if named and gave and gave[2] and not re.search(r"\b(heal|tank) (me|him|her|them|us|kb\w*)\b", text, re.I):
         return "give", NAMES[gave[2].lower()], named
-    return "pull" if PULL.search(text) else None
+    what = WHAT.search(text)
+    words = []
+    for word in what[1].lower().split() if what else ():
+        if word in NOT_A_MONSTER:
+            break
+        words.append(word)
+    if PULL.search(text) or READY.search(text) or (words and len(text.split()) < 7):
+        return "pull", " ".join(words) or None
+    return None
+
+
+def matching(names, what):
+    """Of {id: name}, those a person means by "yag" or "goblins"."""
+    what = [SHORT.get(w, w) for w in what.lower().split()]
+    what = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in what]
+    return {k: n for k, n in names.items() if all(any(part.startswith(w) for part in n.lower().split()) for w in what)}
 
 
 class Roles:
@@ -78,6 +101,7 @@ class Roles:
     claims = {}                         # role -> who a person gave it to
     person_at = (None, 0.0)             # where the person stood, since when
     next_pull = 0.0
+    wanted = None                       # the kind of monster a person asked for
 
     def _roles(self):
         me, ai = self.me, self.c["ai_names"]
@@ -151,12 +175,19 @@ class Roles:
             return False
         if self._foes(now) or not self._ready_for_more():
             return False
+        names = self.world.monsters(self.nav_zone)
+        if self.wanted:
+            names = matching(names, self.wanted)
         lowest = min([m.level for m in me.party.values() if m.level] or [me.level])
-        mob = self._pick_prey(now, self.world.monsters(self.nav_zone), top=lowest + ABOVE_LOWEST)
+        mob = self._pick_prey(now, names, top=lowest + ABOVE_LOWEST)
         if not mob:
             if now >= self.busy_until:
                 self.next_pull = now + 5
+                if self.wanted:
+                    self._say_to_party(now, f"There is no {self.wanted} close by that we can take. You'll pull something else.", (self.wanted,), fallback=f"no {self.wanted} here we can take, pulling something else", urgency=0)
+                    self.wanted, self.next_pull = None, 0.0
             return now < self.busy_until
+        self.wanted = None
         self._fetch(now, mob)
         return True
 
@@ -271,6 +302,14 @@ class Roles:
         """A person hands out the roles. True if that is all there is to it."""
         if sender not in [m.name for m in self.me.party_others]:
             return False
+        chased = CHASED.search(text)
+        if chased:
+            person = next((m.id for m in self.me.party_others if m.name == sender), None)
+            at = self.me.entities[person].pos if person in self.me.entities else self.me.pos
+            near = [e for e in self.me.entities.values() if not e.player and e.hpp > 0 and distance(e.pos, at) < 40 and self._monster(e.id).lower() == chased[1].lower()]
+            if near:
+                self._attacked(now, min(near, key=lambda e: distance(e.pos, at)).id, person)
+            return True
         order = order_of(text, [n for n in self.c["ai_names"] if n in [m.name for m in self.me.party.values()]])
         if not order:
             return False
@@ -279,11 +318,14 @@ class Roles:
             if self.pull and self.pull["stage"] == "go":
                 self._pull_over(now, f"{sender} said so")
             words = ("OK, no more pulling until you say so.", ("pull",))
-        elif order == "pull":
+        elif order == "who":
+            words = (f"{self._roles_said()}.", tuple(n for n in self._roles().values() if n))
+        elif order[0] == "pull":
+            self.wanted = order[1]
             self.no_pull, self.person_at, self.next_pull = False, (self.person_at[0], now - STANDS_STILL), 0.0
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
-            words = (f"OK, {who} pulls.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))
+            words = (f"OK, {who} pulls{' a ' + order[1] if order[1] else ''} now.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))
         else:
             role, who = order[1], sender if order[0] == "take" else order[2]
             self.claims = {r: n for r, n in self.claims.items() if n != who} | {role: who}

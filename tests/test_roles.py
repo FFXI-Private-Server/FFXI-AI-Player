@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from aiplayer.nav import distance
-from aiplayer.roles import BLM, ENGAGED, MNK, RDM, THF, WAR, WHM, Roles, assign, order_of
+from aiplayer.roles import BLM, ENGAGED, MNK, RDM, THF, WAR, WHM, Roles, assign, matching, order_of
 from aiplayer.state import Entity, Member
 
 AI = ["[AI]Nara", "[AI]Tomo", "[AI]Popo", "[AI]Sha", "[AI]Kuku"]
@@ -44,12 +44,21 @@ class Words(unittest.TestCase):
             "i'll tank": ("take", "tank"), "ill pull": ("take", "puller"), "let me heal": ("take", "healer"), "I am the puller": ("take", "puller"),
             "sha you pull": ("give", "puller", AI[3]), "Nara tank please": ("give", "tank", AI[0]),
             "stop pulling": "stop", "dont pull": "stop", "hold pulls": "stop",
-            "start pulling": "pull", "pull": "pull", "can someone pull": "pull", "lets pull": "pull",
+            "start pulling": ("pull", None), "pull": ("pull", None), "can someone pull": ("pull", None), "lets pull": ("pull", None), "ready": ("pull", None), "ok im ready": ("pull", None),
+            "pull a yag": ("pull", "yag"), "pull that dirt eater please": ("pull", "dirt eater"), "pull more": ("pull", None),
+            "who pulls": "who", "who is pulling?": "who", "whos the tank": "who", "ill heal": ("take", "healer"),
         }.items():
             self.assertEqual(order_of(text, AI), meant, text)
 
+    def test_which_monster(self):
+        here = {1: "Yagudo Initiate", 2: "Dirt Eater", 3: "Goblin Thug", 4: "Yagudo Acolyte"}
+        self.assertEqual(set(matching(here, "yag")), {1, 4})
+        self.assertEqual(set(matching(here, "yags")), {1, 4})
+        self.assertEqual(set(matching(here, "dirt eater")), {2})
+        self.assertEqual(matching(here, "crab"), {})
+
     def test_other_talk(self):
-        for text in ("who is pulling?", "popo heal me", "nice weather", "lets go to giddeus", "i am low on mp", "what is a tank"):
+        for text in ("are you ready?", "not ready", "popo heal me", "nice weather", "lets go to giddeus", "i am low on mp", "what is a tank"):
             self.assertIsNone(order_of(text, AI), text)
 
 
@@ -66,6 +75,7 @@ class P(Roles):
         self.acted, self.sent = [], []
     def _alone(self): return False
     def _monster(self, id): return "Bee"
+    def _attacked(self, now, actor, target): self.foe_on[actor] = target
     def _foes(self, now): return [self.me.entities[i] for i in self.foes]
     def _face(self, at): pass
     def _say_to_party(self, *a, **k): pass
@@ -164,6 +174,23 @@ class Pulling(unittest.TestCase):
         self.mob.claim = 77
         self.thief._pull_step(self.now + 1, 0.4)
         self.assertIsNone(self.thief.pull)
+
+    def test_ready_means_now(self):
+        self.assertFalse(self.waits(self.thief, 1))
+        for p in self.players:
+            self.assertTrue(p._hears_roles(self.now, 4, "Kbtaru", "ready"))
+        self.assertTrue(self.waits(self.thief, 1))
+
+    def test_what_is_not_there(self):
+        self.waits(self.thief, 1)
+        self.thief._pick_prey = lambda now, names, **k: self.mob if names else None
+        self.thief._hears_roles(self.now, 4, "Kbtaru", "pull a crab")
+        self.assertFalse(self.waits(self.thief, 0.5))
+        self.assertTrue(self.waits(self.thief, 1))      # something else then
+
+    def test_chased(self):
+        self.monk._hears_roles(self.now, 0, "Kbtaru", "Help! I'm being chased by Bee at: (G-7)!")
+        self.assertEqual(self.monk.foe_on, {900: 50})
 
     def test_a_person_hands_out_the_roles(self):
         for p in self.players:

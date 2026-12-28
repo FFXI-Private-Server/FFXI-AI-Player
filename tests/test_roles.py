@@ -23,6 +23,11 @@ class Who(unittest.TestCase):
         found = assign(names(WAR, MNK, WHM) + [("Kbtaru", THF, False)])
         self.assertEqual(found["puller"], AI[1])
 
+    def test_a_person_is_not_put_to_work_unasked(self):
+        found = assign([(AI[0], WAR, True), (AI[1], MNK, True), (AI[2], RDM, True), (AI[3], THF, True), (AI[4], BLM, True), ("Kbtaru", WHM, False)])
+        self.assertEqual(found, {"tank": AI[0], "healer": AI[2], "puller": AI[3]})
+        self.assertEqual(assign(names(WAR, MNK, THF) + [("Kbtaru", WHM, False)])["healer"], "Kbtaru")
+
     def test_the_tank_pulls_if_nobody_else_can(self):
         found = assign(names(WAR, WHM))
         self.assertEqual((found["tank"], found["puller"]), (AI[0], AI[0]))

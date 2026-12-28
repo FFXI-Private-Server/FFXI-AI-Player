@@ -34,7 +34,7 @@ NAMES = {"tank": "tank", "pull": "puller", "heal": "healer"}
 
 def assign(members, claims=None):
     """{"tank", "healer", "puller": name or None}. `members` is [(name, job, is it an AI player?)]; claims {role: name} come first.
-    A person only pulls if they say so: they decide for themselves when to fight."""
+    A person plays as they like: they only tank or heal by default if no AI player can, and only pull if they say so."""
     names, found, claims = {m[0] for m in members}, {}, claims or {}
     for role in ROLES:
         if claims.get(role) in names:
@@ -44,7 +44,7 @@ def assign(members, claims=None):
         if role in found:
             continue
         able = [m for m in members if m[1] in order and m[0] not in taken and (role != "puller" or m[2])]
-        best = min(able, key=lambda m: (order.index(m[1]), m[0]), default=None)
+        best = min(able, key=lambda m: (not m[2], order.index(m[1]), m[0]), default=None)
         if not best and role == "puller":       # better the tank than nobody
             best = next((m for m in members if m[0] == found.get("tank") and m[2]), None)
         found[role] = best[0] if best else None

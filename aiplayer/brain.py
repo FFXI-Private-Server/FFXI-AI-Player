@@ -11,6 +11,8 @@ import re
 import threading
 import urllib.request
 
+from .names import pattern
+
 log = logging.getLogger("brain")
 
 
@@ -19,7 +21,9 @@ def clean(line, name, limit=110):
     line = re.sub(r"\*[^*]*\*", "", str(line or ""))
     line = line.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "..."}))
     line = "".join(c if 32 <= ord(c) < 127 else " " for c in line)
-    line = re.sub(rf"^\s*(\[?{re.escape(name)}\]?\s*:|[\[{{]{re.escape(name)}[\]}}]:?)\s*", "", line)
+    # The game shows who is talking, so "[AI]Nara says:" and the like come off
+    me = rf"(?:{pattern(name)}|party member)"
+    line = re.sub(rf"^(?:[\s\"]*(?:[\[{{(]?{me}[\]}})]?(?:\s*\([^)]*\))?(?:\s+(?:says?|said|replies|replied))?\s*:|[\[{{]{me}[\]}}]))+\s*", "", line, flags=re.I)
     line = re.sub(r"\s+", " ", line).strip(' "')
     line = line.lstrip("!/@#$%^&*.<>|\\ ")
     if len(line) > limit:

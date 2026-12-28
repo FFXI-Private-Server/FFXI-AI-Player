@@ -32,5 +32,10 @@ class Names(unittest.TestCase):
         self.assertFalse(about_others("bert how much gil do you have", "[AI]Bert", AI))
 
     def test_its_own_name_is_cut_off_what_it_says(self):
-        for line in ("[AI]Bert: hello there", "[[AI]Bert]: hello there"):
+        for line in ("[AI]Bert: hello there", "[[AI]Bert]: hello there", "[AI]Bert says: hello there", "Bert says: hello there", "{AIbert says: hello there",
+                     "[AI]Bert: [AI]Bert says: hello there", "{party member says: hello there", '"[AI]Bert says: hello there"', "[[AI]Bert] hello there"):
             self.assertEqual(clean(line, "[AI]Bert"), "hello there")
+
+    def test_other_names_stay(self):
+        for line in ("Kbtaru says we should go", "Kbtaru: over here", "bert is my name", "[AI]Popo, come here", "bert says hi to all"):
+            self.assertEqual(clean(line, "[AI]Bert"), line)

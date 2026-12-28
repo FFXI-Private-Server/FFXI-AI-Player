@@ -39,6 +39,20 @@ def said_yes(text):
     return True if YES.search(text) else None
 
 
+NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "a couple": 2, "a few": 3}
+CALLS = re.compile(r"\b([1-5]|one|two|three|four|five|a couple|a few)\s+(of (you|u|ya|the ai\w*)|more|people|players?|ppl|ai\w*|guys|(to )?(join|come|help))\b", re.I)
+JOIN = re.compile(r"\b(join|come|help|need|want|lf|looking for)\b", re.I)
+JOIN_ME = re.compile(r"\b(join|come (with|to)|come help|help) (me|us)\b", re.I)
+
+
+def calls_for(text):
+    """How many players someone calls for: "can i have 5 join me?". 5 if they give no number, None if they don't call for anyone."""
+    found = CALLS.search(text)
+    if found and JOIN.search(text):
+        return NUMBERS.get(found[1].lower()) or int(found[1])
+    return 5 if JOIN_ME.search(text) else None
+
+
 def makes_room(job, team, leader=None):
     """Which of these [(name, job)] leaves for a person with this job: the same job, or the nearest thing to it. None if nobody has to."""
     same = next((name for name, theirs in team if theirs == job), None)
@@ -54,6 +68,7 @@ class Seekers:
     def __init__(self, whereabouts):
         self.whereabouts, self.lock = whereabouts, threading.Lock()
         self.looked, self.found = -999.0, {}
+        self.called = {}                        # name -> when they called for players
         self.asked, self.down = {}, set()       # name -> when; whose flag has been down since
 
     def look(self, now, ai_names):
@@ -66,6 +81,14 @@ class Seekers:
                     self.found = {n: s for n, s in found.items() if n not in ai_names}
                     self.down |= set(self.asked) - set(self.found)
             return dict(self.found)
+
+    def first_to_hear(self, name, now):
+        """Many hear the same call; one deals with it."""
+        with self.lock:
+            if now - self.called.get(name, -999) < 20:
+                return False
+            self.called[name] = now
+            return True
 
     def may_ask(self, name, now):
         """Marks them as asked. False if they have been asked already."""
@@ -89,6 +112,7 @@ class Guests:
     """The part of Player that asks people to join, and makes room for them."""
 
     next_look = next_sync = 0.0
+    call = None                         # (name, how many): someone called for players, and this group is the nearest
     asking_for = None                   # (name, the party's levels): whom it should ask to join
     sync_told = None                    # who has heard about level sync
 
@@ -166,6 +190,46 @@ class Guests:
     def _steps_to(self, zone):
         return None if zone not in self.world.slugs or self._too_far(zone) else self.c["atlas"].apart(self.me.zone, zone)
 
+    # ---- somebody calls for players ----
+
+    def _called(self, now, name, count):
+        """Shouted or yelled for everyone to hear: the nearest group answers, through its leader."""
+        if not self.c["seekers"].first_to_hear(name, now):
+            return
+        who = self.c["whereabouts"].person(name)
+        free = [p for p in self.everyone if p.free and len(p.crew.players) > 1 and not set(p.crew.guests) - {name}]
+        if not who or not free:
+            return
+        nearest = min(free, key=lambda p: p._how_near(who))
+        log.info("%s calls for %d players: the group of %s is nearest", name, count, nearest.crew.leader.name)
+        nearest.crew.leader.call = (name, count)
+
+    def _answer_call(self, now):
+        if not self.call:
+            return
+        (name, count), self.call = self.call, None
+        g = self.crew.guests.get(name)
+        if g and g["joined"] and g["id"] not in self.me.party:
+            self._guest_left(now, name)         # they left a moment ago and call again
+        elif g:
+            return
+        who, here = self.c["whereabouts"].person(name), self._where()
+        if not who or not self.team:
+            return
+        if self._steps_to(who["zone"]) is None:
+            return self._tell(now, name, f"We heard you, but we're too far away, at {here}. Come closer and call again.", (here, "far"))
+        if count >= 4 and not who["partied"]:
+            return self._welcome(now, name)     # the whole group: one invite, and they are in charge
+        team = sorted((p for p in self._team() if p is not self), key=lambda p: p._how_near(who))[:count]
+        if not team:
+            return
+        for p in team:
+            p._join_too(now, name)
+        names = [p.name for p in team]
+        log.info("%s go to %s", ", ".join(names), name)
+        self._say_to_party(now, f"{name} needs people, so {', '.join(names)} will go and help.", tuple(names), urgency=1)
+        self._tell(now, name, f"Sure! {', '.join(names)} can come. Send them a party invite.", (*names, "invite"))
+
     # ---- level sync ----
 
     def _sync_levels(self, now):
@@ -219,6 +283,15 @@ class Guests:
             del self.crew.asking[sender]
             log.info("%s doesn't want to join", sender)
             self._tell(now, sender, "No problem, have fun! Send me a tell if you change your mind.", (), channel)
+        return True
+
+    def _on_the_way(self, now, sender, channel):
+        """They say yes, or ask again, while their invite is still coming: nobody has to leave for that."""
+        g = self.crew.guests.get(sender)
+        if self.helping or not g or g["joined"]:
+            return False
+        g["invite_at"] = min(g["invite_at"], now + 1)
+        self._tell(now, sender, "The invite is on its way, just a moment.", ("invite",), channel)
         return True
 
     def _welcome(self, now, name, channel=TELL):

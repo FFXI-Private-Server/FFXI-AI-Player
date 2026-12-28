@@ -40,6 +40,8 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
   party there are no votes: what they say is done. They still get no gil or items.
 - With a person in the party, the leader sets the level sync to them if any AI player's level is higher (from level 10, a server rule). If the person leads, it asks them to set it.
 - A person who joined is followed until they say something else. "Attack the Bumblebee" works for any monster near them.
+- "/yell can I have 5 join me in East Sarutabaruta?" (or /shout) is heard by all of them, and the nearest group answers. For four or five, its leader
+  invites the person; for fewer, that many players go and wait for an invite. /echo can't work: the game never sends it to the server.
 - Nobody stays behind as the leader of an empty party: whoever is left alone in one leaves it.
 - "Bring the others" or "invite the other AI players" makes the rest of the group come along, as far as the party has room. The person sends the invites.
 - People come first: if someone asks for help or needs a party, an AI player leaves its own party to join them, and goes back afterwards.

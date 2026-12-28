@@ -73,9 +73,10 @@ class Whereabouts:
         return self._people("c.settings & 1 AND NOT EXISTS (SELECT 1 FROM accounts_parties p WHERE p.charid = c.charid)")
 
     def _people(self, which, values=()):
-        rows = self._query("SELECT c.charname, c.charid, s.mjob, IF(c.pos_zone = 0, c.pos_prevzone, c.pos_zone) FROM chars c JOIN accounts_sessions a ON a.charid = c.charid "
+        rows = self._query("SELECT c.charname, c.charid, s.mjob, IF(c.pos_zone = 0, c.pos_prevzone, c.pos_zone), "
+                           "EXISTS (SELECT 1 FROM accounts_parties p WHERE p.charid = c.charid) FROM chars c JOIN accounts_sessions a ON a.charid = c.charid "
                            f"JOIN char_stats s ON s.charid = c.charid WHERE {which}", values)
-        return None if rows is None else {r[0]: {"id": int(r[1]), "job": int(r[2]), "zone": int(r[3])} for r in rows}
+        return None if rows is None else {r[0]: {"id": int(r[1]), "job": int(r[2]), "zone": int(r[3]), "partied": bool(r[4])} for r in rows}
 
     def account(self, name):
         """The account number of a character, 0 if there is no such character, None if that can't be found out."""

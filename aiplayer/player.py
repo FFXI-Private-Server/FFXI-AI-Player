@@ -24,7 +24,7 @@ from .goals import Goals, activity_order
 from .shopping import Shopping
 from .state import State
 from .town import Town
-from .guests import Guests
+from .guests import Guests, calls_for
 
 log = logging.getLogger("player")
 
@@ -176,6 +176,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self._keep_company(now)
         self._host(now)
         self._ask_to_join(now)
+        self._answer_call(now)
         self._sync_levels(now)
         self._attack_when_there(now)
         self._errands(now)
@@ -305,6 +306,8 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             self._understand(now, channel, sender, text)
         elif channel == PARTY and self._guest(sender) and self.leader is self and not any(n.lower() in text.lower() for n in self.c["ai_names"]):
             self._understand(now, channel, sender, text)
+        elif channel == SHOUT and calls_for(text):
+            self._called(now, sender, calls_for(text))
         elif channel in (SAY, SHOUT) and NEEDS_PARTY.search(text) and (not yelled or self._is_near(sender)):
             self._offer_help(now, sender, text)
 
@@ -391,6 +394,8 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             return
         if wants == "join" and sender in self.crew.asking and not re.search(r"\bmy (party|group)\b|\bjoin me\b", text, re.I):
             return self._welcome(now, sender, channel)
+        if wants == "join" and self._on_the_way(now, sender, channel):
+            return
         if wants == "join":
             return self._help(now, sender)
         boss = self._is_owner(sender)

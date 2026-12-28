@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aiplayer.company import BRING
 from aiplayer.player import JOIN_US
-from aiplayer.guests import Guests, Seekers, makes_room, said_yes, sync_target
+from aiplayer.guests import Guests, Seekers, makes_room, said_yes, sync_target, calls_for
 from aiplayer.jobs import level_pick
 from aiplayer.party import Crew, Partying
 
@@ -89,6 +89,16 @@ class LevelOfJob(unittest.TestCase):
             self.assertIsNone(level_pick(text), text)
 
 
+class Calls(unittest.TestCase):
+    def test_how_many(self):
+        for text, n in (("can i have 5 join me in east sabarta?", 5), ("need 3 more for east saruta", 3), ("can two of you come help me", 2), ("anyone want to join me in la theine", 5), ("lf 2 people", 2)):
+            self.assertEqual(calls_for(text), n, text)
+
+    def test_no_call(self):
+        for text in ("selling 5 crystals", "level 5 whm lfg", "3 people died here", "hello everyone", "how do i join a linkshell"):
+            self.assertIsNone(calls_for(text), text)
+
+
 class Flags(unittest.TestCase):
     def setUp(self):
         self.up = {"Bob": {"id": 50, "job": 3, "zone": 100}, "AIx": {"id": 2, "job": 1, "zone": 100}}
@@ -136,7 +146,7 @@ class P(Partying, Guests):
 
 class Joining(unittest.TestCase):
     def setUp(self):
-        bob = {"id": 50, "job": 3, "zone": 100}
+        bob = {"id": 50, "job": 3, "zone": 100, "partied": False}
         seekers = Seekers(NS(seekers=lambda: {"Bob": bob}))
         self.players = [P(i + 1, n, j, seekers, NS(person=lambda name: bob)) for i, (n, j) in enumerate(TEAM)]
         self.crew = Crew(self.players, self.players[0])
@@ -188,6 +198,36 @@ class Joining(unittest.TestCase):
         self.boss._answered(self.now, "Bob", "yes", 3)
         self.boss._host(self.now + 301)
         self.assertTrue(self.players[1].free)
+
+    def test_a_call_for_the_whole_group(self):
+        for p in self.players:
+            p._called(self.now, "Bob", 5)
+        self.boss._answer_call(self.now)
+        self.assertEqual(self.crew.guests["Bob"]["out"], "AIb")
+        self.assertEqual(sum(len(p.said) for p in self.players), 2)     # one makes room, one answers
+
+    def test_yes_while_the_invite_is_coming(self):
+        self.boss._called(self.now, "Bob", 5)
+        self.boss._answer_call(self.now)
+        self.assertTrue(self.boss._on_the_way(self.now, "Bob", 3))
+        self.assertFalse(self.boss.helping)
+        self.assertFalse(self.boss._on_the_way(self.now, "Eve", 3))
+
+    def test_calling_again_right_after_leaving(self):
+        self.boss._called(self.now, "Bob", 5)
+        self.boss._answer_call(self.now)
+        self.crew.guests["Bob"]["joined"] = True
+        self.boss._called(self.now + 30, "Bob", 5)
+        self.boss._answer_call(self.now + 30)
+        self.assertFalse(self.crew.guests["Bob"]["joined"])     # invited anew
+
+    def test_a_call_for_two(self):
+        for p in self.players:
+            p._join_too = lambda now, name, p=p: setattr(p, "helping", {"name": name})
+            p._called(self.now, "Bob", 2)
+        self.boss._answer_call(self.now)
+        self.assertEqual(sum(bool(p.helping) for p in self.players), 2)
+        self.assertFalse(self.boss.helping or self.crew.guests)
 
     def test_never_alone_in_a_party(self):
         loner = self.players[2]

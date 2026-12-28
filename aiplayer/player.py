@@ -56,7 +56,8 @@ class Player(Partying, Shopping, Banter):
         self.started = time.monotonic()
         self.stopping = False
         self.nav = self.nav_zone = None
-        self.following = None
+        self.following = self.stepping_off = None
+        self.next_footing = self.no_way_until = 0.0
         self.gap = random.uniform(1.5, 4.5)  # how close it follows
         self.last_invite = self.last_provoke = 0.0
         self.me = None
@@ -161,7 +162,8 @@ class Player(Partying, Shopping, Banter):
         self._errands(now)
         self._chat(now)
         if now >= self.ready_at:
-            self._act(now, dt)
+            if not self._off_ledge(now, dt):
+                self._act(now, dt)
         if not self.leaving_at:
             self._position()
         self._report(now)
@@ -730,10 +732,12 @@ class Player(Partying, Shopping, Banter):
         """True once in the zone. Otherwise takes the next step towards it."""
         if self.nav_zone == slug:
             return True
+        if time.monotonic() < self.no_way_until:
+            return False
         line = self.world.next_exit(self.nav_zone, slug, self.me.pos) if self.nav_zone else None
         if not line:
             log.warning("no way from %s to %s", self.nav_zone, slug)
-            self.busy_until = time.monotonic() + 60
+            self.busy_until = self.no_way_until = time.monotonic() + 10
             return False
         tag, spot, to = line
         if distance(self.me.pos, spot) < 6:
@@ -743,6 +747,26 @@ class Player(Partying, Shopping, Banter):
         elif not self._go(spot):
             self.busy_until = time.monotonic() + 30
         return False
+
+    def _off_ledge(self, now, dt):
+        """Steps down from a spot that isn't connected to the rest of the zone. True while doing so."""
+        if self.stepping_off:
+            if distance(self.me.pos, self.stepping_off) > 0.5 and now < self.next_footing:
+                self.path = [self.stepping_off]
+                self._walk(dt)
+                return True
+            self.stepping_off, self.path = None, []
+            return False
+        if self.target or self.path or not self.nav or now < self.next_footing or self.me.dead or self.me.event or self.resting:
+            return False
+        self.next_footing = now + 10
+        if self.world.connected(self.nav, self.nav_zone, self.me.pos):
+            return False
+        self.stepping_off = self.world.way_off(self.nav, self.nav_zone, self.me.pos)
+        if self.stepping_off:
+            self.busy_until = 0.0
+            log.info("stepping off a ledge, to %.0f, %.0f", self.stepping_off[0], self.stepping_off[2])
+        return bool(self.stepping_off)
 
     def _go(self, spot):
         self.path = self.nav.path(self.me.pos, spot)[1:]

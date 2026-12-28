@@ -1,6 +1,7 @@
 """What the server's own files say about zones: names, exits and which monster is which."""
 import functools
 import logging
+import math
 import re
 from collections import deque
 from pathlib import Path
@@ -105,6 +106,24 @@ class World:
             return [line for line in self.exits[slug] if (path := nav.path(spot, line[1])) and distance(path[-1], line[1]) < 6]
         finally:
             nav.close()
+
+    def connected(self, nav, slug, spot):
+        """The start of a path from this spot to any exit of the zone, or None if it is cut off, such as on a ledge."""
+        for line in self.exits[slug]:
+            path = nav.path(spot, line[1])
+            if path and distance(path[-1], line[1]) < 6:
+                return path[0]
+        return None
+
+    def way_off(self, nav, slug, spot):
+        """The nearest place that is connected to the rest of the zone."""
+        for away in (2, 4, 6, 9, 12, 16, 20):
+            for i in range(12):
+                near = (spot[0] + away * math.cos(i * math.pi / 6), spot[1], spot[2] + away * math.sin(i * math.pi / 6))
+                found = self.connected(nav, slug, near)
+                if found:
+                    return found
+        return None
 
     def next_exit(self, here, there, spot):
         """The first zone line on the shortest way from a spot in one zone to another zone."""

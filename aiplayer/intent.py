@@ -5,6 +5,8 @@ Small models are bad at staying in character and choosing an action at the same 
 import difflib
 import re
 
+from .names import mentions, pattern
+
 INTENTS = {
     "others": "asks what another player has, wears or can do, or their gil, level, job, health or whereabouts",
     "talk": "anything else: greetings, questions, opinions, jokes, asking for gil or items",
@@ -65,12 +67,11 @@ def gil_order(text, ai_names):
     """(who should get gil, how much or None for all) if the text says to give gil to an AI player, else None."""
     if not GIVE.search(text):
         return None
-    names = "|".join(map(re.escape, ai_names))
-    found = re.search(rf"\bto\s+({names})\b", text, re.I) or re.search(rf"\b(?:give|hand|pass|send|lend)\s+({names})\b", text, re.I)
-    if not found:
+    to = next((n for lead in (r"\bto", r"\b(?:give|hand|pass|send|lend)") for n in ai_names if re.search(rf"{lead}\s+{pattern(n)}", text, re.I)), None)
+    if not to:
         return None
     amount = re.search(r"\b(\d{1,7})\s*(?:gil|g)\b", text, re.I)
-    return next(n for n in ai_names if n.lower() == found[1].lower()), int(amount[1]) if amount else None
+    return to, int(amount[1]) if amount else None
 
 
 def really_others(text):
@@ -81,9 +82,8 @@ def really_others(text):
 
 def about_others(text, me, names):
     """Does the text ask about the belongings, stats or whereabouts of one of these characters?"""
-    said = {w.lower().removesuffix("'s") for w in re.findall(r"[A-Za-z']+", text)}
-    known = {n.lower() for n in names} - {me.lower()}
-    return bool(STATS.search(text) and (said & known or any(w + "s" in said for w in known if len(w) > 3)))
+    others = [n for n in names if n.lower() != me.lower()]
+    return bool(STATS.search(text) and any(mentions(text, n) or len(n) > 3 and mentions(text, n + "s") for n in others))
 
 
 def question(text, before, zones=()):

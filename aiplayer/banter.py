@@ -8,6 +8,7 @@ import random
 import re
 
 from .brain import clean
+from .names import PREFIX, mentions
 
 log = logging.getLogger("banter")
 PARTY = 4
@@ -42,7 +43,7 @@ class Banter:
 
     def _party_line(self, now, fallback, must, turns, answer):
         words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
-        if must and not all(m.lower() in words.lower() for m in must):
+        if must and not all(m.lower() in words.lower() or m.startswith(PREFIX) and mentions(words, m) for m in must):
             words = fallback
         # Small models like to repeat themselves
         if words and any(who == self.name and said == words for _, who, _, said, _ in self.talk) and not must:

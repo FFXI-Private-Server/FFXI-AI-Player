@@ -16,6 +16,7 @@ import time
 
 from .brain import clean
 from .intent import about_others
+from .names import PREFIX, mentions
 from .jobs import turn_of
 
 log = logging.getLogger("party")
@@ -406,7 +407,7 @@ class Partying:
 
     def _person_line(self, now, person, channel, meaning, must, answer):
         words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
-        if len(words.split()) < 4 or not all(m.lower() in words.lower() for m in must):
+        if len(words.split()) < 4 or not all(m.lower() in words.lower() or m.startswith(PREFIX) and mentions(words, m) for m in must):
             words = meaning
         if channel == PARTY and person not in [m.name for m in self.me.party_others]:
             channel = TELL

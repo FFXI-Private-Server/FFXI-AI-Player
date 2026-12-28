@@ -25,29 +25,29 @@ WAR, MNK, WHM, BLM, RDM, THF = range(1, 7)
 CITIES = {"San d'Oria": (0, 230), "Bastok": (1, 234), "Windurst": (2, 241)}  # nation, zone they start in
 # city, name, race, face, size, job, who they are
 PLAYERS = [
-    ("San d'Oria", "AIbert", ELVAAN_M, 4, 1, WAR, "an Elvaan warrior from San d'Oria: friendly, a little dry, keen on adventure"),
-    ("San d'Oria", "AIlana", ELVAAN_F, 2, 1, WHM, "an Elvaan white mage from San d'Oria: calm, kind, always checking that people are all right"),
-    ("San d'Oria", "AIron", GALKA, 3, 2, MNK, "a Galka monk who moved to San d'Oria from Bastok: gruff, few words, loyal, fond of mining and hard work"),
-    ("San d'Oria", "AIden", HUME_M, 6, 1, RDM, "a Hume red mage living in San d'Oria: curious, chatty, likes trying a bit of everything"),
-    ("San d'Oria", "AImee", MITHRA, 5, 0, THF, "a Mithra thief far from home in San d'Oria: playful, teasing, loves fishing and shiny things"),
-    ("San d'Oria", "AIkoko", TARU_F, 1, 0, BLM, "a Tarutaru black mage visiting San d'Oria: tiny, very confident, thinks every problem needs a bigger spell"),
-    ("Bastok", "AIdric", HUME_M, 3, 1, WAR, "a Hume warrior from Bastok: practical, brave, plans everything twice"),
-    ("Bastok", "AIrene", HUME_F, 5, 1, WHM, "a Hume white mage from Bastok: warm, motherly, scolds people who don't rest"),
-    ("Bastok", "AIgor", GALKA, 5, 2, MNK, "an old Galka monk from Bastok: slow to speak, wise, tells short mining stories"),
-    ("Bastok", "AIzen", HUME_M, 1, 0, RDM, "a Hume red mage from Bastok: cool, sarcastic, secretly cares a lot"),
-    ("Bastok", "AIvy", HUME_F, 2, 0, THF, "a Hume thief from Bastok: quick, cheeky, always counting gil"),
-    ("Bastok", "AIda", HUME_F, 7, 1, BLM, "a Hume black mage from Bastok: studious, precise, excited about explosions"),
-    ("Windurst", "AInara", MITHRA, 2, 1, WAR, "a Mithra warrior from Windurst: bold, loud, loves a good fight and good fish"),
-    ("Windurst", "AImimi", TARU_F, 4, 0, WHM, "a Tarutaru white mage from Windurst: sweet, a bit nervous, very polite"),
-    ("Windurst", "AItomo", TARU_M, 2, 1, MNK, "a Tarutaru monk from Windurst: tiny but tough, hates being called cute"),
-    ("Windurst", "AIpopo", TARU_M, 6, 0, RDM, "a Tarutaru red mage from Windurst: dreamy, absent-minded, clever when it counts"),
-    ("Windurst", "AIsha", MITHRA, 7, 1, THF, "a Mithra thief from Windurst: calm, quiet, sees everything, dry humour"),
-    ("Windurst", "AIkuku", TARU_M, 3, 0, BLM, "a Tarutaru black mage from Windurst: top of his class and never lets you forget it"),
+    ("San d'Oria", "[AI]Bert", ELVAAN_M, 4, 1, WAR, "an Elvaan warrior from San d'Oria: friendly, a little dry, keen on adventure"),
+    ("San d'Oria", "[AI]Lana", ELVAAN_F, 2, 1, WHM, "an Elvaan white mage from San d'Oria: calm, kind, always checking that people are all right"),
+    ("San d'Oria", "[AI]Ron", GALKA, 3, 2, MNK, "a Galka monk who moved to San d'Oria from Bastok: gruff, few words, loyal, fond of mining and hard work"),
+    ("San d'Oria", "[AI]Den", HUME_M, 6, 1, RDM, "a Hume red mage living in San d'Oria: curious, chatty, likes trying a bit of everything"),
+    ("San d'Oria", "[AI]Mee", MITHRA, 5, 0, THF, "a Mithra thief far from home in San d'Oria: playful, teasing, loves fishing and shiny things"),
+    ("San d'Oria", "[AI]Koko", TARU_F, 1, 0, BLM, "a Tarutaru black mage visiting San d'Oria: tiny, very confident, thinks every problem needs a bigger spell"),
+    ("Bastok", "[AI]Dric", HUME_M, 3, 1, WAR, "a Hume warrior from Bastok: practical, brave, plans everything twice"),
+    ("Bastok", "[AI]Rene", HUME_F, 5, 1, WHM, "a Hume white mage from Bastok: warm, motherly, scolds people who don't rest"),
+    ("Bastok", "[AI]Gor", GALKA, 5, 2, MNK, "an old Galka monk from Bastok: slow to speak, wise, tells short mining stories"),
+    ("Bastok", "[AI]Zen", HUME_M, 1, 0, RDM, "a Hume red mage from Bastok: cool, sarcastic, secretly cares a lot"),
+    ("Bastok", "[AI]Vy", HUME_F, 2, 0, THF, "a Hume thief from Bastok: quick, cheeky, always counting gil"),
+    ("Bastok", "[AI]Da", HUME_F, 7, 1, BLM, "a Hume black mage from Bastok: studious, precise, excited about explosions"),
+    ("Windurst", "[AI]Nara", MITHRA, 2, 1, WAR, "a Mithra warrior from Windurst: bold, loud, loves a good fight and good fish"),
+    ("Windurst", "[AI]Mimi", TARU_F, 4, 0, WHM, "a Tarutaru white mage from Windurst: sweet, a bit nervous, very polite"),
+    ("Windurst", "[AI]Tomo", TARU_M, 2, 1, MNK, "a Tarutaru monk from Windurst: tiny but tough, hates being called cute"),
+    ("Windurst", "[AI]Popo", TARU_M, 6, 0, RDM, "a Tarutaru red mage from Windurst: dreamy, absent-minded, clever when it counts"),
+    ("Windurst", "[AI]Sha", MITHRA, 7, 1, THF, "a Mithra thief from Windurst: calm, quiet, sees everything, dry humour"),
+    ("Windurst", "[AI]Kuku", TARU_M, 3, 0, BLM, "a Tarutaru black mage from Windurst: top of his class and never lets you forget it"),
 ]
 
 
 def create(c, city, name, race, face, size, job):
-    login, password = name.lower(), secrets.token_hex(8)
+    login, password = re.sub("[^a-z]", "", name.lower()), secrets.token_hex(8)
     c.execute("SELECT 1 FROM accounts WHERE login = %s UNION SELECT 1 FROM chars WHERE charname = %s", (login, name))
     if c.fetchone():
         sys.exit(f"An account {login!r} or character {name!r} already exists.")

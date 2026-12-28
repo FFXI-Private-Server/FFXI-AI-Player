@@ -6,12 +6,12 @@ where questions from people go first; each has its own personality, memory and c
 
 | | San d'Oria | Bastok | Windurst |
 |---|---|---|---|
-| Warrior, party leader | AIbert | AIdric | AInara |
-| White Mage | AIlana | AIrene | AImimi |
-| Monk | AIron | AIgor | AItomo |
-| Red Mage | AIden | AIzen | AIpopo |
-| Thief | AImee | AIvy | AIsha |
-| Black Mage | AIkoko | AIda | AIkuku |
+| Warrior, party leader | [AI]Bert | [AI]Dric | [AI]Nara |
+| White Mage | [AI]Lana | [AI]Rene | [AI]Mimi |
+| Monk | [AI]Ron | [AI]Gor | [AI]Tomo |
+| Red Mage | [AI]Den | [AI]Zen | [AI]Popo |
+| Thief | [AI]Mee | [AI]Vy | [AI]Sha |
+| Black Mage | [AI]Koko | [AI]Da | [AI]Kuku |
 
 The goal is level 25 for everyone (`goal_level` in `config.toml`). When a whole party is there, all six go home, change jobs together and start again from
 level 1, until everyone has all six starting jobs at 25. They always have six different jobs (`aiplayer/jobs.py`). Then the party does the support job quest
@@ -71,7 +71,7 @@ of the other AI players in their own party, for talk among themselves only. They
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 DB_ROOT_PASSWORD=... .venv/bin/python setup.py       # accounts, characters and config.toml
 DB_ROOT_PASSWORD=... .venv/bin/python catalogue.py   # again after changing shop prices or items
-.venv/bin/python main.py                          # Ctrl+C logs them out; or: main.py AIbert --minutes 10
+.venv/bin/python main.py                          # Ctrl+C logs them out; or: main.py '[AI]Bert' --minutes 10
 .venv/bin/python -m unittest discover tests
 ```
 

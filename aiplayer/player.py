@@ -16,6 +16,7 @@ from .brain import clean, split_line
 from .atlas import grid
 from .intent import GO_THERE, WHAT_IF, WHERE, about_others, place, places, question, gil_order, really_others
 from .jobs import OFFER_LASTS, Jobs, asks_jobs, job_pick
+from .names import mentions
 from .nav import distance
 from .net import TRADE_CANCEL, Connection, Lobby
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
@@ -296,15 +297,15 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.talk.append((now, sender, channel, text, self.name))
         log.info("%s (%s): %s", sender, {0: "say", 1: "shout", 3: "tell", 4: "party"}[channel], text)
         self._write_down(sender, channel, text, self.name if channel == TELL else None)
-        named = self.name.lower() in text.lower()
+        named = mentions(text, self.name)
         recent = now - self.talking_to.get(sender, -999) < 90
         if channel == TELL or named or (channel == SAY and recent) or (channel == PARTY and (len(self.me.party) <= 2 or recent)):
             self._understand(now, TELL if channel == SHOUT else channel, sender, text)
-        elif channel == PARTY and self._with(sender) and not any(n.lower() in text.lower() for n in self.c["ai_names"]):
+        elif channel == PARTY and self._with(sender) and not any(mentions(text, n) for n in self.c["ai_names"]):
             # Said to the whole party: does what it says, but leaves small talk to the others
             self.overheard = (sender, text)
             self._understand(now, channel, sender, text)
-        elif channel == PARTY and self._guest(sender) and self.leader is self and not any(n.lower() in text.lower() for n in self.c["ai_names"]):
+        elif channel == PARTY and self._guest(sender) and self.leader is self and not any(mentions(text, n) for n in self.c["ai_names"]):
             self._understand(now, channel, sender, text)
         elif channel == SHOUT and calls_for(text):
             self._called(now, sender, calls_for(text))

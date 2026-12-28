@@ -2,6 +2,7 @@ import time
 import unittest
 from types import SimpleNamespace as NS
 
+from aiplayer.intent import about_rest
 from aiplayer.nav import distance
 from aiplayer.roles import BLM, ENGAGED, MNK, RDM, THF, WAR, WHM, Roles, assign, matching, order_of
 from aiplayer.state import Entity, Member
@@ -49,6 +50,14 @@ class Words(unittest.TestCase):
             "who pulls": "who", "who is pulling?": "who", "whos the tank": "who", "ill heal": ("take", "healer"),
         }.items():
             self.assertEqual(order_of(text, AI), meant, text)
+
+    def test_rest_is_heal_and_a_break_is_town(self):
+        for text in ("lets rest", "rest", "no rest is heal", "rest here", "heal up", "need mp", "can we rest?"):
+            self.assertEqual(about_rest(text), "rest", text)
+        for text in ("stop resting", "get up"):
+            self.assertEqual(about_rest(text), "up", text)
+        for text in ("lets take a break", "rest in town", "go to town", "the rest of you wait", "are you resting?", "popo heal me", "ill heal"):
+            self.assertIsNone(about_rest(text), text)
 
     def test_which_monster(self):
         here = {1: "Yagudo Initiate", 2: "Dirt Eater", 3: "Goblin Thug", 4: "Yagudo Acolyte"}
@@ -196,6 +205,18 @@ class Pulling(unittest.TestCase):
         self.thief._hears_roles(self.now, 4, "Kbtaru", "pull a crab")
         self.assertFalse(self.waits(self.thief, 0.5))
         self.assertTrue(self.waits(self.thief, 1))      # something else then
+
+    def test_resting(self):
+        self.players[0].crew.order = {"kind": "rest", "who": 50, "until": self.now + 99, "zone": None}
+        self.players[0].crew.trip = 1
+        for p in self.players:
+            self.assertTrue(p._hears_roles(self.now, 4, "Kbtaru", "lets rest"))
+        self.assertEqual(self.tank.crew.order["kind"], "follow")
+        self.assertIsNone(self.tank.crew.trip)
+        self.assertFalse(self.waits(self.thief, 30))
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "ready")
+        self.assertTrue(self.waits(self.thief, 1))
 
     def test_chased(self):
         self.monk._hears_roles(self.now, 0, "Kbtaru", "Help! I'm being chased by Bee at: (G-7)!")

@@ -771,14 +771,22 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
         """/heal until healthy. Being hit cancels it."""
         me = self.me
         healing = me.status == HEALING
-        if self.resting and ((me.hpp >= 95 and me.mpp >= 90) or now - self.last_hit < 5):
+        told, off = now < self.rest_until, bool(self.team) and self._told_to_go()
+        full = me.hpp >= 95 and me.mpp >= 90
+        if told and full and all(m.hpp >= 95 for m in me.party_others if m.id in me.entities) and not any(me.entities[m.id].status == HEALING for m in me.party_others if m.id in me.entities and m.name not in self.c["ai_names"]):
+            self.rest_until, told = 0.0, False      # everyone is healed
+        if off and not told:
+            full = me.hpp >= 60                     # they want to leave: just enough to survive the way
+        if self.resting and ((full and not told) or now - self.last_hit < 5):
             if healing:
                 self.send(0x0E8, struct.pack("<I", 2))
                 self.busy_until = now + 1.5
             self.resting = False
-        elif not self.resting and (me.hpp < 60 or me.mpp < 35) and now - self.last_hit > 6:
+        elif not self.resting and (told or me.hpp < (40 if off else 60) or me.mpp < 35 and not off) and now - self.last_hit > 6:
             self.resting, self.path, self.last_attack = True, [], 0.0
             log.info("resting at %d%% health, %d%% magic", me.hpp, me.mpp)
+            if off and not told and self.leader is self:
+                self._say_to_party(now, "You have to heal a little first, then you all leave.", ("heal",), fallback="let me heal up a bit first, then we go", urgency=0)
         if self.resting and not healing and now - self.last_attack > 5:
             self.send(0x0E8, struct.pack("<I", 1))
             self.last_attack = now

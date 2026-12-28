@@ -12,7 +12,7 @@ INTENTS = {
     "talk": "anything else: greetings, questions, opinions, jokes, asking for gil or items",
     "hunt": "wants the party to go to, or hunt in, another place",
     "shop": "wants the party to go shopping, buy gear or spells, or sell things",
-    "rest": "wants the party to take a break or go back to town",
+    "rest": "wants the party to go back to town, for a break",
     "level": "wants the party to stop what it is doing and go back to leveling",
     "join": "wants the AI player to join, party with or help them, or says yes to its offer to join",
     "follow": "wants the AI player to follow or come along",
@@ -31,6 +31,7 @@ EXAMPLES = [
     ("why are you here?", "talk", "none"),
     ("go get some better weapons first", "shop", "none"),
     ("you guys look tired, head back to town for a bit", "rest", "none"),
+    ("lets take a break", "rest", "none"),
     ("wanna group up with me?", "join", "none"),
     ("can you give me some gil", "talk", "none"),
     ("what are you up to?", "talk", "none"),
@@ -58,6 +59,21 @@ WHERE = re.compile(r"<pos>|\bpos\b|\bwya\b|\bwhere\s*(are|r|re)?\s*(you|u|ya|yal
 
 STATS = re.compile(r"\b(gil|money|rich|poor|gear|wear\w*|equip\w*|weapon|armou?r|level|lvl|jobs?|inventory|bags?|items?|stats?|hp|mp|health|spells?|exp|"
                    r"where|location|pos|position)\b|\b(what|how much|how many)\b.*\b(have|has|got|own|carry\w*)\b", re.I)
+
+
+# In this game "rest" is what /heal does: kneel down and recover. A break is in town.
+REST = re.compile(r"\brest(ing)?\b(?! of\b)|\bheal up\b|/heal\b|\bsit (down|and)\b|\bkneel\b|\b(get|recover|regen|need|low on|out of|no) (some |my |more |our )?(mp|mana)\b", re.I)
+TOWN = re.compile(r"\b(town|city|break|home|inn|afk|brb|windurst|windy|bastok|sandy|san d'?oria|jeuno|mog ?house)\b", re.I)
+NO_REST = re.compile(r"\b(don'?t|do not|stop|no need to|no more|enough|done|quit) (the )?rest(ing)?\b|\bget up\b|\bstand up\b", re.I)
+
+
+def about_rest(text):
+    """"rest" if a person says to kneel and heal, "up" if that is over, else None."""
+    if NO_REST.search(text):
+        return "up"
+    if len(text.split()) > 9 or TOWN.search(text) or "?" in text and not re.search(r"\b(can|could|shall|should) we\b", text, re.I):
+        return None
+    return "rest" if REST.search(text) else None
 
 
 GIVE = re.compile(r"\b(give|hand|pass|send|trade|lend|donate|transfer)\b.*\b(gil|money)\b|\b(gil|money)\b.*\b(give|hand|pass|send|trade|lend|donate|transfer)\b", re.I)

@@ -417,5 +417,6 @@ class Guests:
             wants, zone = "hunt", self.world.title(leader.nav_zone)
         words = self._obey(now, wants, zone, sender)
         if crew.order:
+            crew.order["who"] = g["id"]
             crew.order["until"] = now + (ORDER_LASTS if crew.order["kind"] == "hunt" else 10 * 60)
         return words

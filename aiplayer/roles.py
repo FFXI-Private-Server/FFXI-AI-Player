@@ -7,6 +7,7 @@ import logging
 import random
 import re
 
+from .intent import about_rest
 from .names import mentions
 from .nav import apart, distance
 
@@ -19,6 +20,7 @@ PULLERS = (THF, RNG, BRD, NIN, MNK, SAM, DRK, BST, DRG, RDM, WAR, PLD, BLM)
 ROLES = ("tank", "healer", "puller")
 ENGAGED, HEALING = 1, 33
 PROVOKE = 35
+REST_TIME = 240
 CAMP = 12               # a monster this close to the camp has arrived
 GO_TIME, BACK_TIME = 45, 40
 STANDS_STILL = 7        # seconds until a person who stopped walking wants a fight here
@@ -101,6 +103,7 @@ class Roles:
     claims = {}                         # role -> who a person gave it to
     person_at = (None, 0.0)             # where the person stood, since when
     next_pull = 0.0
+    rest_until = 0.0                    # a person said to rest: until everyone is healed, or this time
     wanted = None                       # the kind of monster a person asked for
 
     def _roles(self):
@@ -171,7 +174,7 @@ class Roles:
             return False
         if self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:
             self.person_at = (here.pos, now)
-        if now - self.person_at[1] < STANDS_STILL or now < self.next_pull or now < self.busy_until or self._puller() is not self:
+        if now < self.rest_until or now - self.person_at[1] < STANDS_STILL or now < self.next_pull or now < self.busy_until or self._puller() is not self:
             return False
         if self._foes(now) or not self._ready_for_more():
             return False
@@ -311,6 +314,9 @@ class Roles:
             if near:
                 self._attacked(now, min(near, key=lambda e: distance(e.pos, at)).id, person)
             return True
+        resting = about_rest(text)
+        if resting:
+            return self._told_to_rest(now, channel, sender, text, resting)
         order = order_of(text, [n for n in self.c["ai_names"] if n in [m.name for m in self.me.party.values()]])
         if not order:
             return False
@@ -322,7 +328,7 @@ class Roles:
         elif order == "who":
             words = (f"{self._roles_said()}.", tuple(n for n in self._roles().values() if n))
         elif order[0] == "pull":
-            self.wanted = order[1]
+            self.wanted, self.rest_until = order[1], 0.0
             self.no_pull, self.person_at, self.next_pull = False, (self.person_at[0], now - STANDS_STILL), 0.0
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
@@ -336,6 +342,25 @@ class Roles:
         log.info("%s about the roles: %s", sender, order)
         if self._speaks_first(text):
             self.talking_to[sender] = now
+            self._tell(now, sender, *words, channel)
+        return True
+
+    def _told_to_rest(self, now, channel, sender, text, what):
+        """Kneel and heal right here, or get up again."""
+        log.info("%s says: %s", sender, what)
+        self.rest_until = now + REST_TIME if what == "rest" else 0.0
+        if what == "up":
+            self.person_at = (self.person_at[0], now - STANDS_STILL)
+        elif self.pull and self.pull["stage"] == "go":
+            self._pull_over(now, f"{sender} wants to rest")
+        crew = self.crew
+        if self.team and self.leader is self and crew.order and crew.order["kind"] == "rest" and crew.order.get("who"):
+            crew.order = dict(crew.order, kind="follow", until=now + 3600)      # they never meant town
+            crew.trip = None
+            self.path, self.exit = [], None
+        if self._speaks_first(text):
+            self.talking_to[sender] = now
+            words = ("OK, resting here until everyone is healed.", ("rest",)) if what == "rest" else ("OK, we're up again.", ("up",))
             self._tell(now, sender, *words, channel)
         return True
 

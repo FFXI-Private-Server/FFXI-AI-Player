@@ -1,8 +1,7 @@
 """People who join an AI party.
 
-Someone with the looking-for-party flag up gets asked once, by the leader of the nearest party. If they
-say yes, the AI player with the same job makes room and plays alone until they leave again. While a
-person is in the party there are no votes: what they say is done.
+Someone with the looking-for-party flag up gets one party invite, from the nearest party. The AI player
+with the same job makes room and plays alone until they leave again. While a person is in the party there are no votes: what they say is done.
 """
 import logging
 import re
@@ -18,9 +17,10 @@ TELL, PARTY = 3, 4
 PARTY_SIZE = 6
 FAR = (99, 999)
 LOOK_EVERY = 10
-ASK_AGAIN = 30 * 60             # only if the flag was down in between
+ASK_AGAIN = 5 * 60              # only if the flag was down in between
 ANSWER_TIME = 10 * 60
 JOIN_TIME = 5 * 60
+THINK_TIME = 90                 # how long an invite nobody asked for stays open
 INVITE_EVERY = 25
 ORDER_LASTS = 6 * 3600
 SYNC_FROM = 10                  # the server doesn't sync to anyone lower
@@ -136,12 +136,15 @@ class Guests:
                     self._guest_left(now, name)
             elif here:
                 self._guest_joined(now, name, g)
+            elif g["unasked"] and now - g["since"] > THINK_TIME:
+                log.info("%s didn't take the invite", name)
+                del crew.guests[name]           # one invite is enough: no nagging
             elif now - g["since"] > JOIN_TIME:
                 log.info("%s didn't join", name)
                 self._tell(now, name, "I guess something came up, so we're carrying on. Send me a tell if you still want to join.", ("tell",))
                 del crew.guests[name]
             elif now > g["invite_at"] and len(self.me.party) < PARTY_SIZE and not self.me.event and not self._still_here(g["out"]):
-                g["invite_at"] = now + INVITE_EVERY
+                g["invite_at"] = now + (JOIN_TIME if g["unasked"] else INVITE_EVERY)
                 log.info("inviting %s", name)
                 self.send(0x06E, struct.pack("<IHBB", g["id"], 0, 0, 0))
         crew.asking = {n: t for n, t in crew.asking.items() if now - t < ANSWER_TIME}
@@ -170,16 +173,15 @@ class Guests:
             crew.offered[name] = now
             levels = [p.me.level for p in self._team()]
             span = f"level {min(levels)}" + (f" to {max(levels)}" if max(levels) > min(levels) else "")
-            log.info("%s asks %s to join", nearest.name, name)
+            log.info("%s is looking for a party, %s is nearest", name, nearest.name)
             nearest.asking_for = (name, span)
             return
 
     def _ask_to_join(self, now):
-        """The one who is nearest to them does the asking."""
+        """The one who is nearest to them tells them an invite is coming."""
         if self.asking_for:
             (name, span), self.asking_for = self.asking_for, None
-            here = self._where()
-            self._tell(now, name, f"Hey, still looking for a party? We're {span} at {here}. Want to join?", (span, here, "join"))
+            self._welcome(now, name, unasked=span)
 
     def _how_near(self, who):
         """(zones away, yalms away) for comparing. Yalms count only when it sees them."""
@@ -272,6 +274,18 @@ class Guests:
 
     def _answered(self, now, sender, text, channel):
         """Is this their answer to being asked? True if that has been dealt with."""
+        g = self.crew.guests.get(sender)
+        if g and g["unasked"] and not g["joined"] and not self.helping:
+            yes = said_yes(text)
+            if yes is False:
+                del self.crew.guests[sender]
+                log.info("%s doesn't want to join", sender)
+                self._tell(now, sender, "No problem, have fun! Send me a tell if you change your mind.", (), channel)
+            elif yes:
+                g["unasked"], g["since"] = None, now        # they want to: keep inviting
+                g["invite_at"] = max(g["since"] + 1, min(g["invite_at"], now + 7))
+                self._tell(now, sender, "The invite is on its way, just a moment.", ("invite",), channel)
+            return yes is not None
         if self.helping or sender not in self.crew.asking or now - self.crew.asking[sender] > ANSWER_TIME:
             return False
         yes = said_yes(text)
@@ -290,15 +304,17 @@ class Guests:
         g = self.crew.guests.get(sender)
         if self.helping or not g or g["joined"]:
             return False
-        g["invite_at"] = min(g["invite_at"], now + 1)
+        g["invite_at"], g["unasked"] = min(g["invite_at"], now + 1), None
         self._tell(now, sender, "The invite is on its way, just a moment.", ("invite",), channel)
         return True
 
-    def _welcome(self, now, name, channel=TELL):
-        """They want to join: whoever has the same job makes room."""
+    def _welcome(self, now, name, channel=TELL, unasked=None):
+        """They want to join: whoever has the same job makes room. `unasked`: they only have their flag up; the party's levels."""
         crew, leader = self.crew, self.leader
         crew.asking.pop(name, None)
         who = self.c["whereabouts"].person(name)
+        if unasked and (not who or who["partied"] or self._steps_to(who["zone"]) is None):
+            return
         if not who:
             return self._tell(now, name, "Something went wrong and I can't invite you. Ask me to join your party instead.", None, channel)
         here = self._where()
@@ -314,8 +330,10 @@ class Guests:
             leaving.leave_at = now + 6
             leaving.solo = leaving.asked_to_vote = None
             leaving.path, leaving.following = [], None
-        crew.guests[name] = {"id": who["id"], "job": who["job"], "out": out, "since": now, "invite_at": now + (7 if out else 1), "joined": False, "gone": None}
+        crew.guests[name] = {"id": who["id"], "job": who["job"], "out": out, "since": now, "invite_at": now + (7 if out else 1), "joined": False, "gone": None, "unasked": unasked}
         room = f"{out} makes room for you. " if out else ""
+        if unasked:
+            return self._tell(now, name, f"Hey, saw you're looking for a party. Sending you an invite! We're {unasked} at {here}.", (unasked, here, "invite"), channel)
         self._tell(now, name, f"Cool! {room}Invite coming in a sec, we're at {here}.", tuple(filter(None, (out, "invite", here))), channel)
 
     def _job_words(self, job):

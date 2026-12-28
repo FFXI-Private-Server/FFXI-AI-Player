@@ -35,8 +35,8 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - The server owner (`owner` in `config.toml`) is obeyed without a vote: where to hunt, shopping, breaks, and which AI player gets the others' gil.
   A character with the owner's name counts only if it is on `owner_account`. Even the owner gets no gil or items.
 - With a person in charge there is no vote: they go where they're told, fight, wait, shop or take a break until told otherwise (`aiplayer/company.py`). Asked about other jobs, they list what they have, and change to the one the person picks at the nearest Moogle.
-- Someone with the looking-for-party flag up (`/invite` in the game) is asked once, by the nearest AI player, whether they want to join
-  (`aiplayer/guests.py`). If they say yes, the AI player with the same job makes room and farms easy prey alone, near home, until they leave again. While a person is in the
+- Someone with the looking-for-party flag up (`/invite` in the game) gets one party invite from the nearest group, and a tell saying who they are
+  (`aiplayer/guests.py`). The AI player with the same job makes room and farms easy prey alone, near home, until they leave again. While a person is in the
   party there are no votes: what they say is done. They still get no gil or items.
 - With a person in the party, the leader sets the level sync to them if any AI player's level is higher (from level 10, a server rule). If the person leads, it asks them to set it.
 - A person who joined is followed until they say something else. "Attack the Bumblebee" works for any monster near them.

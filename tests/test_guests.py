@@ -167,8 +167,7 @@ class Joining(unittest.TestCase):
         for p in self.players:
             p._ask_to_join(self.now)
         self.assertEqual(self.players[3].said[0][0], "Bob")             # whoever is nearest
-        self.assertEqual([who for p in self.players for who, _ in p.said], ["Bob"])      # one player asks, once
-        self.assertTrue(self.boss._answered(self.now, "Bob", "yes please", 3))
+        self.assertEqual(sorted(str(who) for p in self.players for who, _ in p.said), ["Bob", "None"])     # one tells them, one makes room
         healer = self.players[1]
         self.assertTrue(healer.benched and healer.leave_at and not healer.free)
         self.boss._host(self.now + 8)
@@ -186,17 +185,34 @@ class Joining(unittest.TestCase):
         self.assertTrue(healer.free and not self.crew.company)
 
     def test_no(self):
-        self.boss._host(self.now)
-        self.boss._ask_to_join(self.now)
+        self.flag_seen()
         self.assertTrue(self.boss._answered(self.now, "Bob", "no thanks", 3))
         self.boss._host(self.now + 60)
         self.assertEqual(len(self.boss.said), 2)
+        self.assertNotIn(0x06E, self.boss.sent)
         self.assertTrue(all(p.free for p in self.players))
 
-    def test_who_never_joins(self):
+    def flag_seen(self):
         self.boss._host(self.now)
-        self.boss._answered(self.now, "Bob", "yes", 3)
-        self.boss._host(self.now + 301)
+        self.boss._ask_to_join(self.now)
+
+    def test_one_invite_is_enough(self):
+        self.flag_seen()
+        self.party([1, 3, 4, 5, 6])
+        for later in range(8, 100, 2):
+            self.boss._host(self.now + later)
+        self.assertEqual(self.boss.sent.count(0x06E), 1)
+        self.assertTrue(self.players[1].free and not self.crew.guests)
+        self.assertEqual(len(self.boss.said), 1)
+
+    def test_keeps_inviting_who_said_yes(self):
+        self.flag_seen()
+        self.party([1, 3, 4, 5, 6])
+        self.assertTrue(self.boss._answered(self.now + 1, "Bob", "yes", 3))
+        for later in range(8, 200, 2):
+            self.boss._host(self.now + later)
+        self.assertGreater(self.boss.sent.count(0x06E), 3)
+        self.boss._host(self.now + 302)
         self.assertTrue(self.players[1].free)
 
     def test_a_call_for_the_whole_group(self):

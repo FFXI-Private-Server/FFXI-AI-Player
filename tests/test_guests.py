@@ -114,14 +114,22 @@ class Flags(unittest.TestCase):
             self.seekers.look(now, [])
             self.assertFalse(self.seekers.may_ask("Bob", now))
 
-    def test_asked_again_only_after_the_flag_was_down_and_not_soon(self):
+    def test_asked_again_after_the_flag_was_down(self):
         self.seekers.may_ask("Bob", 0)
         self.up = {}
         self.seekers.look(100, [])
         self.up = {"Bob": {"id": 50, "job": 3, "zone": 100}}
         self.seekers.look(200, [])
-        self.assertFalse(self.seekers.may_ask("Bob", 200))
-        self.assertTrue(self.seekers.may_ask("Bob", 2000))
+        self.assertTrue(self.seekers.may_ask("Bob", 200))
+
+    def test_not_again_within_seconds(self):
+        self.seekers.may_ask("Bob", 0)
+        self.up = {}
+        self.seekers.look(3, [])
+        self.up = {"Bob": {"id": 50, "job": 3, "zone": 100}}
+        self.seekers.look(6, [])
+        self.assertFalse(self.seekers.may_ask("Bob", 6))
+        self.assertTrue(self.seekers.may_ask("Bob", 20))
 
     def test_a_failed_look_changes_nothing(self):
         self.seekers.look(0, [])

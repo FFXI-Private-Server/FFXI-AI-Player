@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 log = logging.getLogger("town")
+SHORT_OF_GIL, NEARLY_FULL = 150, 26
 MOST_LISTED = 7                 # the server's limit
 SIGNET_LASTS = 4 * 3600
 SOLD_AFTER = 65 * 60            # the auction bot buys once an hour
@@ -53,10 +54,17 @@ class Town:
 
     # ---- what is there to do? ----
 
+    def _part_stacks(self):
+        """Inventory slots with crystals and the like that it keeps until the stack is full, unless it is short of gil or room."""
+        me, shops = self.me, self.shops
+        if me.gil < SHORT_OF_GIL or len(me.items) >= NEARLY_FULL:
+            return set()
+        return {slot for slot, item in list(me.items.items()) if me.counts.get(slot, 1) < shops["stack"].get(item, 1) and shops["auction"].get(item, (0, 0))[1]}
+
     def _goods(self):
         """[(worth, slot, item, whole stack?)] for what sells better on the auction house than to a shop."""
         me, shops, found = self.me, self.shops, []
-        keep = self._keeping()
+        keep = self._keeping() | self._part_stacks()
         for slot, item in list(me.items.items()):
             single, stack = shops["auction"].get(item, (0, 0))
             count, size = me.counts.get(slot, 1), shops["stack"].get(item, 1)

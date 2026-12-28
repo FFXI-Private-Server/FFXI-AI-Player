@@ -26,6 +26,8 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - If a spell costs more than they have together, they can agree to save for it, and hunt what pays best until then.
 - Votes happen in chat: each says yes or no and why, one after another, the leader last.
 - When nothing is agreed, the leader asks what to do next and everyone votes: keep leveling, farm things to sell, camp a notorious monster, or do the nation's first mission. Each lasts 40 to 60 minutes (`aiplayer/goals.py`). Only what suits their level is offered.
+- They sort their bags, so that crystals and other loot make full stacks, and sell those as stacks. Part stacks are kept until they are full, unless they need the gil or the room.
+- Someone who is knocked out twice on the way back to the party waits in town, and the party comes to get them.
 - In town they pick up the gil from earlier auction house sales, put up what sells better there than in a shop, for the price the server's auction bot pays, and get Signet (`aiplayer/town.py`). Free starter gear is never sold.
 - They can walk anywhere the navmeshes connect, about 100 zones. Asked about a place, they know its monsters' levels, how far it is and what it borders, and say whether it's a good idea.
 - If a person suggests something ("shouldn't you hunt in East Ronfaure?"), the AI player tells them it passed that on to the leader, by name.

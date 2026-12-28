@@ -238,7 +238,10 @@ class Goals:
             return True
         if distance(me.pos, nm["pos"]) > 45:
             if not self._go(nm["pos"]):
-                activity["until"] = 0
+                if self.world.way(self.nav_zone, self.nav_zone, me.pos, nm["pos"]):
+                    self._travel(self.nav_zone, nm["pos"])     # through the next zone, to the other part of this one
+                else:
+                    activity["until"] = 0
             return True
         return False
 

@@ -227,20 +227,28 @@ class World:
                     return found
         return None
 
-    def next_exit(self, here, there, spot):
+    def _same_part(self, slug, a, b):
+        """Can b be walked to from a, without leaving the zone?"""
+        def ways(spot):
+            return {line[0] for line in self._ways_out(slug, tuple(round(v) for v in spot)) or self._ways_out(slug, tuple(spot))}
+        goal = ways(b)
+        return not goal or bool(goal & ways(a))
+
+    def next_exit(self, here, there, spot, goal=None):
         """The first zone line on the shortest way from a spot in one zone to another zone."""
-        way = self.way(here, there, spot)
+        way = self.way(here, there, spot, goal)
         return way[0] if way else None
 
-    def way(self, here, there, spot):
-        """The zone lines to walk through, on the way with the fewest zones. None if there is no way."""
+    def way(self, here, there, spot, goal=None):
+        """The zone lines to walk through, on the way with the fewest zones. None if there is no way.
+        With a goal, it ends in the part of the zone where that is: North Gustaberg's two halves only connect through other zones."""
         exact, spot = tuple(spot), tuple(round(v) for v in spot)
-        if here != there and not self._ways_out(here, spot):
+        if (here != there or goal) and not self._ways_out(here, spot):
             spot = exact                # on a slope, the rounded spot can be under the ground
         queue, seen = deque([(here, spot, ())]), set()
         while queue:
             slug, at, lines = queue.popleft()
-            if slug == there:
+            if slug == there and (not goal or self._same_part(there, at, goal)):
                 return lines
             for line in self._ways_out(slug, at):
                 if line[0] not in seen:

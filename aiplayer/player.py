@@ -50,6 +50,7 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         self.c, self.tables, self.world, self.shops = config, tables, world, shops
         self.talk_turns, self.leaving_since, self.overheard = 0, None, None
         self.asked_to_vote, self.next_check, self.mishaps = None, 0.0, []
+        self.falls = 0                     # knocked out so often since it was last with the leader
         self.name = config["name"]
         self.brain, self.answers = brain, queue.Queue()
         self._recall()
@@ -577,8 +578,11 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         if me.dead:
             return self._dead(now)
         self.dead_since = None
+        if self.falls and self.team and self.leader.me and self.leader.me.zone == me.zone and distance(self.leader.me.pos, me.pos) < 30:
+            self.falls = 0
         if self.target:
             return self._fight(now, dt)
+        self._tidy(now)
         if not self._equip():
             return
         if self._cast(now):
@@ -613,11 +617,13 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             if self.task and self._on_task(now):
                 return
             self.following = self.following or self._person()
+        if self._waits_for_escort():
+            return
         if self.following and self._follow(now):
             return
         if self.team and self.leader is self and self._lead_trip(now):
             return
-        if now < self.busy_until:
+        if self._escort(now) or now < self.busy_until:
             return
         if now > self.plan_until and not self.team:
             self.plan_until = now + 900
@@ -652,6 +658,7 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
         if self.dead_since is None:
             self.dead_since = now
             self.counts["deaths"] += 1
+            self.falls += 1
             if self.team:
                 self.crew.wins = -5  # pick easier fights for a while
             self.target, self.path, self.resting = None, [], False
@@ -797,7 +804,7 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
                 return False
             here = p.me.zone == me.zone and not p.me.in_mog_house and distance(p.me.pos, me.pos) < (45 if self.path else 25)
             return p.me.id in me.party and here and (self.path or not (p.resting or p.me.hpp < 60)) and not p.me.dead
-        missing = [p.name for p in self.team if p is not self and not p.helping and p is not self.crew.away and not ready(p) and not (p._job_due() and not self.crew.moogle)]
+        missing = [p.name for p in self.team if p is not self and not p.helping and p is not self.crew.away and not p._waits_for_escort() and not ready(p) and not (p._job_due() and not self.crew.moogle)]
         going_to_change = self.crew.moogle and self.nav_zone == self.crew.moogle["zone"]    # there, everyone walks to the Mog House alone
         if not missing or (going_to_change and self._job_due()):
             self.crew.waiting_since = None
@@ -807,6 +814,28 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             log.info("waiting for %s", ", ".join(missing))
         # Someone coming back from the home point needs a while. After that, carry on with who is here.
         return now - self.crew.waiting_since < 600
+
+    def _waits_for_escort(self):
+        """Knocked out twice on the way back to the party: it stays in town until they come for it."""
+        if self.falls < 2 or not self.team or self.leader is self or self.helping or self.me.dead or not self.leader.me:
+            return False
+        there = self.world.slugs.get(self.leader.me.zone)
+        return bool(self.nav_zone and there and not self.world.monsters(self.nav_zone) and self.world.monsters(there))
+
+    def _escort(self, now):
+        """The leader's job: takes the party to a member who can't get back alone. True while on the way."""
+        if not self.team or self.leader is not self:
+            return False
+        p = next((p for p in self.team if p is not self and p.free and p._waits_for_escort()), None)
+        if not p or not p.nav_zone:
+            self.crew.fetching = None
+            return False
+        if self.crew.fetching != p.name:
+            self.crew.fetching = p.name
+            log.info("goes back for %s", p.name)
+            self._say_to_party(now, f"{p.name} got knocked out twice on the way back. Let's go and pick {p.name} up in town.", (p.name,), urgency=1)
+        self._travel(p.nav_zone)
+        return True
 
     def _team_level(self):
         levels = [p.me.level for p in self.team if p.me and p.me.level and not p.helping] or [self.me.level]
@@ -826,7 +855,8 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             if doing == "mission" and self._lead_mission(now):
                 return
         ground = self._hunting_ground()
-        if not self._travel(ground):
+        camp = self.crew.activity["nm"]["pos"] if doing == "nm" and self.nav_zone != ground else None
+        if not self._travel(ground, camp):
             return
         if doing == "nm" and self._camp(now):
             return
@@ -883,13 +913,13 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
 
     # ---- moving ----
 
-    def _travel(self, slug):
-        """True once in the zone. Otherwise takes the next step towards it."""
-        if self.nav_zone == slug:
+    def _travel(self, slug, goal=None):
+        """True once in the zone. Otherwise takes the next step towards it, or to the part of it where the goal is."""
+        if self.nav_zone == slug and not goal:
             return True
         if time.monotonic() < self.no_way_until:
             return False
-        line = self.world.next_exit(self.nav_zone, slug, self.me.pos) if self.nav_zone else None
+        line = self.world.next_exit(self.nav_zone, slug, self.me.pos, goal) if self.nav_zone else None
         if not line:
             log.warning("no way from %s to %s", self.nav_zone, slug)
             self.busy_until = self.no_way_until = time.monotonic() + 10
@@ -952,11 +982,11 @@ class Player(Partying, Company, Jobs, Shopping, Town, Goals, Banter):
             if boss.in_mog_house:
                 return True
             if boss.zone == me.zone:
-                if distance(boss.pos, me.pos) > 6:
-                    self._go(boss.pos)
+                if distance(boss.pos, me.pos) > 6 and now > self.no_way_until and not self._go(boss.pos):
+                    self._travel(self.nav_zone, boss.pos)      # it is in a part of the zone that this one doesn't connect to
                 return True
             if boss.zone in self.world.slugs:
-                self._travel(self.world.slugs[boss.zone])
+                self._travel(self.world.slugs[boss.zone], boss.pos)
             return True
         member = me.party.get(self.following)
         if member and member.zone and member.zone != me.zone and member.zone in self.world.slugs:

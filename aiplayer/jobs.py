@@ -32,6 +32,7 @@ ANY = "|".join(WORDS.values())
 SWITCH = re.compile(rf"\b(?:switch|change|swap)\b.*?\b({ANY})\b|\b(?:go|come|be|play|lvl|level|use|bring|as|on)\s+(?:(?:on|as|to|a|an|your|ur|the)\s+)*({ANY})\b", re.I)
 ASKS = re.compile(rf"\b(what|which|any|other|another|different|have|got|all)\b.*\bjobs?\b|\b(do|can|could) (you|u) (have|play|got|be)\b.*\b({ANY})\b|\b(change|switch|swap) (your |ur )?jobs?\b|"
                   rf"\b(you|u) (have|got) (a |an |any )?({ANY})\b", re.I)
+LEVELS = re.compile(r"\b(what|which|all|list|tell)\b.*\b(your|ur)\b.*\b(levels|lvls)\b", re.I)
 NOT = re.compile(r"\b(don'?t|do not|never|not)\b", re.I)
 
 
@@ -59,7 +60,7 @@ def job_pick(text, offered=False):
 
 def asks_jobs(text):
     """"what other jobs do you have?", "do you have whm?" """
-    return bool(ASKS.search(text)) and not re.search(r"\bgood job\b", text, re.I)
+    return bool(ASKS.search(text) or LEVELS.search(text)) and not re.search(r"\bgood job\b", text, re.I)
 
 
 def turn_of(levels, goal):

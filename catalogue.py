@@ -32,9 +32,23 @@ PEOPLE = ["southern_san_doria/Ambrotien", "bastok_mines/Rashid", "zeruhn_mines/M
 GUARDS = ["southern_san_doria/Aravoge_TK", "southern_san_doria/Arpevion_TK", "bastok_mines/Crying_Wind_IM", "bastok_markets/Rabid_Wolf_IM", "windurst_woods/Harara_WW"]
 
 
+def turned_off():
+    """The expansions this server has switched off. Their shopkeepers and other NPCs aren't there."""
+    text = "".join((SERVER / f"settings/{f}").read_text() for f in ("default/main.lua", "main.lua") if (SERVER / f"settings/{f}").exists())
+    settings = {m[1]: int(m[2]) for m in re.finditer(r"^\s*(RESTRICT_CONTENT|ENABLE_\w+)\s*=\s*(\d+)", text, re.M)}      # main.lua comes last, and wins
+    return {name[7:].lower() for name, on in settings.items() if name.startswith("ENABLE_") and not on} if settings.get("RESTRICT_CONTENT") else set()
+
+
+def people_of(slug):
+    """A zone's npcs.yaml without the NPCs of expansions that are off."""
+    off = turned_off()
+    entries = re.split(r"(?m)^(?=  \d{8}:\n)", (SERVER / f"data/zones/{slug}/npcs.yaml").read_text())
+    return "".join(e for e in entries if not ((m := re.search(r"^    content:\s+(\w+)", e, re.M)) and m[1] in off))
+
+
 def standing(slug, script):
     """[(number, position)] of every NPC in a zone with this script."""
-    text = (SERVER / f"data/zones/{slug}/npcs.yaml").read_text()
+    text = people_of(slug)
     return [(int(m[1]), [float(v) for v in m[2].split(",")[:3]]) for m in
             re.finditer(rf"^  (\d{{8}}):\n    script:\s+{re.escape(script)}\n(?:    display_name:.*\n)?    at:\s+\[([^\]]+)\]", text, re.M)]
 
@@ -60,9 +74,9 @@ def main():
                     out["scrolls"][item] = s["id"]
 
     c.execute("""SELECT e.itemId, e.level, e.jobs, e.slot, COALESCE(w.skill, 0), COALESCE(w.dmg, 0), COALESCE(w.delay, 0),
-                 COALESCE((SELECT value FROM item_mods m WHERE m.itemId = e.itemId AND m.modId = 1), 0)
+                 COALESCE((SELECT value FROM item_mods m WHERE m.itemId = e.itemId AND m.modId = 1), 0), e.rslot
                  FROM item_equipment e LEFT JOIN item_weapon w ON w.itemId = e.itemId WHERE e.level <= %s AND e.jobs & 63""", (MAX_LEVEL,))
-    for item, level, jobs, slots, skill, damage, delay, defence in c.fetchall():
+    for item, level, jobs, slots, skill, damage, delay, defence, blocks in c.fetchall():
         slot = (slots & -slots).bit_length() - 1
         if slot == 0 and skill in (1, 2, 3, 11, 12) and delay:
             # Fists hit with 3 damage of their own, on top of the weapon's
@@ -71,7 +85,7 @@ def main():
             score, skill = int(defence), 0
         else:
             continue
-        out["gear"][item] = dict(level=level, jobs=jobs, slot=slot, skill=int(skill), score=score)
+        out["gear"][item] = dict(level=level, jobs=jobs, slot=slot, skill=int(skill), score=score, **({"blocks": blocks} if blocks else {}))     # blocks: slots that stay empty with it
 
     # 0x1000 is the "can't be sold to a shop" flag
     c.execute("SELECT itemid, name, BaseSell, flags FROM item_basic WHERE itemid BETWEEN 1 AND 29000 AND BaseSell > 0")
@@ -106,7 +120,7 @@ def main():
             out["names"][item] = re.sub("_ex$", "", name).replace("_", " ").title().replace(" Of ", " of ")
 
     for slug, folder in SHOP_ZONES.items():
-        npcs = (SERVER / f"data/zones/{slug}/npcs.yaml").read_text()
+        npcs = people_of(slug)
         for path in sorted((SERVER / f"scripts/zones/{folder}/npcs").glob("*.lua")):
             text = path.read_text()
             where = re.search(rf"^  (\d{{8}}):\n    script:\s+{path.stem}\n(?:    display_name:.*\n)?    at:\s+\[([^\]]+)\]", npcs, re.M)

@@ -20,8 +20,9 @@ log = logging.getLogger("shopping")
 PARTY = 4
 # Weapon skills each job trains, best first. 1 fists, 2 dagger, 3 sword, 11 club, 12 staff
 WEAPONS = {1: (3,), 2: (1,), 3: (11,), 4: (12,), 5: (3, 2), 6: (2,)}
-BAG_NEARLY_FULL = 26            # of 30
-BETWEEN_TRIPS = 20 * 60         # seconds
+BAG_NEARLY_FULL, BAG = 26, 30
+GOODS_WORTH_A_TRIP, MAIL_WORTH_A_TRIP = 1500, 800
+BETWEEN_TRIPS = 30 * 60         # seconds
 VOTE_TIME = 90
 MAX_STOPS = 8
 WORTH_A_TRIP, WORTH_SAVING = 4, 8
@@ -62,6 +63,7 @@ class Shopping:
 
     asked_for = None
     give_order = None                   # gil the server owner told it to hand over
+    next_gift = 0.0                     # after a failed trade, not again right away
     gift = None                         # a trade in progress: [other player, gil, step, since]
 
     def _shopping_reset(self):
@@ -70,6 +72,7 @@ class Shopping:
         self.shop_step = self.shop_at = 0.0
         self.shop_tries = 0
         self.refused = {}
+        self.next_tidy = time.monotonic() + 10
 
     # ---- what is it worth to me? ----
 
@@ -81,9 +84,21 @@ class Shopping:
                 return g
         return None
 
-    def _worn_score(self, slot):
-        g = self._usable(self.me.items.get(self.me.worn.get(slot)))
-        return g["score"] if g else 0
+    def _outfit(self, things):
+        """{gear slot: (score, key, item)}: the best to wear out of [(key, item)]. The first of two equals wins.
+        Some body armor leaves no room for a hat: it has to beat the best body armor and hat together."""
+        plain, bulky = {}, {}
+        for key, item in things:
+            g = self._usable(item)
+            if g:
+                best = bulky if g.get("blocks") else plain
+                if g["score"] > best.get(g["slot"], (0,))[0]:
+                    best[g["slot"]] = (g["score"], key, item)
+        for slot, choice in bulky.items():
+            taken = [s for s in range(16) if self.shops["gear"][choice[2]]["blocks"] >> s & 1]
+            if choice[0] > sum(plain.get(s, (0,))[0] for s in (slot, *taken)):
+                plain = {s: c for s, c in plain.items() if s not in taken} | {slot: choice}
+        return plain
 
     def _wants(self):
         """[(how much it matters, item, "scroll" or "gear")] for everything the shops sell."""
@@ -91,11 +106,9 @@ class Shopping:
         have = set(list(me.items.values()))
         # Spells it knows, or has a scroll for: the one a new mage starts with is a different item from the one in shops
         spells = me.spells | {self.shops["scrolls"][i] for i in have if i in self.shops["scrolls"]}
-        best = {}
-        for item in have:
-            g = self._usable(item)
-            if g:
-                best[g["slot"]] = max(best.get(g["slot"], 0), g["score"])
+        total = lambda outfit: sum(score for score, _, _ in outfit.values())
+        mine = [(i, i) for i in have]
+        best = self._outfit(mine)
         for item in self.shops["sold"]:
             if item in have:
                 continue
@@ -107,19 +120,15 @@ class Shopping:
                     found.append(({"heal": 10, "nuke": 8, "weaken": 4}[kind], item, "scroll"))
                 continue
             g = self._usable(item)
-            gain = g["score"] - best.get(g["slot"], 0) if g else 0
+            gain = total(self._outfit([*mine, (item, item)])) - total(best) if g else 0
             if gain > 0:
-                found.append((7 * gain / max(best.get(0, 1), 1) if g["slot"] == 0 else min(gain, 6), item, "gear"))
+                found.append((7 * gain / max(best.get(0, (1,))[0], 1) if g["slot"] == 0 else min(gain, 6), item, "gear"))
         return sorted(found, reverse=True)
 
     def _keeping(self):
         """Inventory slots with things it wears, is about to use or needs for a mission."""
-        me, best = self.me, {}
-        for slot, item in list(me.items.items()):
-            g = self._usable(item)
-            if g:
-                best[g["slot"]] = max(best.get(g["slot"], (0, 0)), (g["score"], slot))
-        keep = set(me.worn.values()) | {slot for _, slot in best.values()}
+        me = self.me
+        keep = set(me.worn.values()) | {slot for _, slot, _ in self._outfit(self._bag()).values()}
         for slot, item in list(me.items.items()):
             spell = self.shops["scrolls"].get(item)
             if spell and spell not in me.spells:
@@ -136,7 +145,7 @@ class Shopping:
         goods = self._goods()
         if len(goods) > 1 and self.me.gil < 15:
             goods.pop()                 # the cheapest one pays the auction house fees for the rest
-        keep = self._keeping() | {slot for _, slot, _, _ in goods}
+        keep = self._keeping() | self._part_stacks() | {slot for _, slot, _, _ in goods}
         return [slot for slot, item in list(self.me.items.items()) if slot not in keep and self.shops["sell"].get(item)]
 
     def _purse(self):
@@ -173,18 +182,28 @@ class Shopping:
 
     # ---- keeping equipped ----
 
+    def _bag(self):
+        """[(inventory slot, item)], what it wears first."""
+        worn = set(self.me.worn.values())
+        return sorted(list(self.me.items.items()), key=lambda i: i[0] not in worn)
+
+    def _tidy(self, now):
+        """Puts loose crystals and the like into stacks, like the sort button. Loot takes a new slot each time otherwise."""
+        me = self.me
+        if now < self.next_tidy or self.gift or self.chore or self.counter is not None:
+            return
+        self.next_tidy = now + 60
+        loose = [i for slot, i in list(me.items.items()) if me.counts.get(slot, 1) < self.shops["stack"].get(i, 1)]
+        if len(loose) > len(set(loose)):
+            self.send(0x03A, bytes(4))
+
     def _equip(self):
         """Wears the best it has and learns scrolls. False while it has to stand still."""
         me, now = self.me, time.monotonic()
         if now < self.casting_until:
             return False
-        best = {}
-        for slot, item in list(me.items.items()):
-            g = self._usable(item)
-            if g and g["score"] > best.get(g["slot"], (0, 0, 0))[0]:
-                best[g["slot"]] = (g["score"], slot, item)
-        for where, (score, slot, item) in best.items():
-            if score > self._worn_score(where) and self.refused.get((where, slot), 0) < now:
+        for where, (_, slot, item) in self._outfit(self._bag()).items():
+            if me.items.get(me.worn.get(where)) != item and self.refused.get((where, slot), 0) < now:
                 self.send(0x050, bytes([slot, where, 0, 0]))
                 self.refused[where, slot] = now + 60
                 log.info("putting on %s", self.shops["names"].get(item, item))
@@ -250,9 +269,9 @@ class Shopping:
                 shop = next(s for s in self.shops["shops"] if s["key"] == self._best_shop(item))
                 pay = "I can pay for it" if sold[item] <= self._purse() else "we have enough if we pool our gil"
                 return f"{self._why(item)}I need a {names.get(item)} ({sold[item]} gil at {shop['name']}'s) and {pay}. Trip to town?", None, self._ask_with(item, sold[item])
-            if self._waiting_gil() >= 200:
+            if self._waiting_gil() >= MAIL_WORTH_A_TRIP:
                 return f"My things should have sold on the auction house by now, for about {self._waiting_gil()} gil. Can we go and pick it up?", None, ("auction",)
-            if self._goods_worth() >= 400:
+            if self._goods_worth() >= GOODS_WORTH_A_TRIP:
                 return f"I have things to sell on the auction house, worth about {self._goods_worth()} gil. Trip to town?", None, ("auction",)
             if self.leader is self and self._needs_signet() and self.me.level >= 3:
                 return "Our Signet has worn off, so we get no crystals. Can we stop by the city guard in town?", None, ("Signet",)
@@ -300,7 +319,7 @@ class Shopping:
         """One player of a full party may go shopping alone, if it can pay and the others can fight on without it."""
         crew, me = self.crew, self.me
         team = self._team()
-        if crew.away or crew.moogle or self._doing() == "mission" or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
+        if len(me.items) >= BAG or crew.away or crew.moogle or self._doing() == "mission" or now < crew.next_errand or self.leader is self or len(me.party) != 6 or len(team) != 6:
             return False
         if crew.goal and crew.goal[0] != self.name:
             return False                # everyone's gil is spoken for
@@ -542,6 +561,9 @@ class Shopping:
                 self.send(0x085, struct.pack("<HH", 1, 0))
                 return True
         mine = [i for i in trip.plan.get(self.name, []) if i in self.counter and i not in me.items.values() and self.refused.get(("buy", i), 0) < now]
+        if mine and len(me.items) >= BAG:
+            log.info("no room in the bag for a %s", self.shops["names"].get(mine[0]))
+            mine = []
         for item in mine:
             index, price = self.counter[item]
             if price <= me.gil:
@@ -582,7 +604,7 @@ class Shopping:
         if self.give_order:
             return self._hand_over(now)
         trip = self.crew.trip if self.team else None
-        if not trip or not trip.short or trip.giver or self.name in trip.short or self.nav_zone != trip.stop["zone"]:
+        if now < self.next_gift or not trip or not trip.short or trip.giver or self.name in trip.short or self.nav_zone != trip.stop["zone"]:
             return False
         if self.counter is not None and self.name not in trip.done:
             return False                # own business first
@@ -649,6 +671,7 @@ class Shopping:
             self._gift_over()
         elif state not in (0, 2, 3):
             log.info("the trade with %s was called off (%d)", other.name, state)
+            self.next_gift = now + 45
             self._gift_over()
 
     def on_trade_offer(self, now, count, item):

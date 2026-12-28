@@ -98,6 +98,48 @@ class Wanting(unittest.TestCase):
         self.assertEqual(self.wants(5, 3), [4609])
 
 
+class Outfits(unittest.TestCase):
+    """A tunic leaves no room for a hat, so it isn't put on and taken off again all the time."""
+    GEAR = {1: dict(level=1, jobs=63, slot=5, skill=0, score=3), 2: dict(level=1, jobs=63, slot=4, skill=0, score=2), 3: dict(level=1, jobs=63, slot=5, skill=0, score=9, blocks=16),
+            4: dict(level=1, jobs=63, slot=5, skill=0, score=8)}
+
+    def player(self, bag, worn=()):
+        p = Shopping()
+        p.shops = dict(gear=self.GEAR)
+        p.me = type("M", (), dict(job=1, level=5, items=dict(enumerate(bag, 1)), worn=dict(worn)))()
+        return p
+
+    def wears(self, *bag):
+        p = self.player(bag)
+        return {slot: item for slot, (_, _, item) in p._outfit(p._bag()).items()}
+
+    def test_no_hat_with_a_tunic(self):
+        self.assertEqual(self.wears(1, 2, 3), {5: 3})
+        self.assertEqual(self.wears(3, 2, 1), {5: 3})
+
+    def test_armor_and_hat_can_beat_the_tunic(self):
+        self.assertEqual(self.wears(4, 2, 3), {5: 4, 4: 2})
+
+    def test_what_it_wears_wins_a_tie(self):
+        p = self.player([4, 4], {5: 2})
+        self.assertEqual(p._outfit(p._bag())[5][1], 2)
+
+
+class Stacks(unittest.TestCase):
+    def goods(self, gil, *counts):
+        from aiplayer.town import Town
+        p = type("P", (Shopping, Town), {"_keeping": lambda self: set()})()
+        p.shops = dict(auction={4099: (75, 900)}, stack={4099: 12}, sell={4099: 15})
+        p.me = type("M", (), dict(gil=gil, items={i: 4099 for i in range(1, len(counts) + 1)}, counts=dict(enumerate(counts, 1))))()
+        return [(price, whole) for price, _, _, whole in p._goods()], p._loot()
+
+    def test_part_stacks_wait_until_they_are_full(self):
+        self.assertEqual(self.goods(500, 12, 5), ([(900, True)], []))
+
+    def test_unless_it_needs_the_gil(self):
+        self.assertEqual(self.goods(50, 12, 5)[0], [(900, True), (75, False)])
+
+
 class ShoppingAlone(unittest.TestCase):
     WAR, MNK, WHM, BLM, RDM, THF = (1, ()), (2, ()), (3, {1}), (4, {159}), (5, {23}), (6, ())
 

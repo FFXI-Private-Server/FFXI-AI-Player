@@ -68,6 +68,7 @@ class Crew:
         self.trip = None                # the open question or shopping trip
         self.errand = None              # the trip of one player who went shopping alone
         self.next_errand = 0.0
+        self.fetching = None            # who the leader is picking up in town
         self.warned = None              # the zone it advised the owner against
         self.told = None                # (what, when): the owner's last order
         self.goal = None                # (player, item) they are saving for

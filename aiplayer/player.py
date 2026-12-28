@@ -23,6 +23,7 @@ from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
 from .company import BRING, Company
 from .danger import BREATHER, Danger
 from .goals import Goals, activity_order
+from .roles import Roles
 from .shopping import Shopping
 from .state import State
 from .town import Town
@@ -54,7 +55,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
+class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
@@ -89,6 +90,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         self.target = None
         self.fight_started = self.last_hit = self.last_attack = 0.0
         self.checked, self.skip, self.hands_off, self.foes = {}, {}, {}, {}
+        self.foe_on, self.pull, self.person_at = {}, None, (None, 0.0)
         self.ready_at = self.leaving_at = self.busy_until = 0.0
         self.resting = False
         self.last_cast = self.casting_until = 0.0
@@ -238,7 +240,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         self._attacked(now, actor, target)
         if target == self.me.id and actor in self.me.entities and not self.me.entities[actor].player:
             self.last_hit = now
-            if not self.target and not self.flight:
+            if not self.target and not self.flight and not self.pull:
                 self._engage(now, self.me.entities[actor], "it attacked me")
 
     def on_message(self, now, actor, target, a, b, number):
@@ -319,7 +321,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         self.talk.append((now, sender, channel, text, self.name))
         log.info("%s (%s): %s", sender, {0: "say", 1: "shout", 3: "tell", 4: "party"}[channel], text)
         self._write_down(sender, channel, text, self.name if channel == TELL else None)
-        if channel in (SAY, PARTY) and self._hears_danger(now, channel, sender, text):
+        if channel in (SAY, PARTY) and (self._hears_danger(now, channel, sender, text) or self._hears_roles(now, channel, sender, text)):
             return
         named = mentions(text, self.name)
         recent = now - self.talking_to.get(sender, -999) < 90
@@ -508,6 +510,8 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             facts.append(f"{me.exp} of {me.exp_next} experience to the next level")
         if others:
             facts.append("in a party with " + ", ".join(others) + (", which is full" if len(others) == 5 else ""))
+            if len(others) > 1:
+                facts.append(f"your job in this party: {self._role()}. {self._roles_said()}. The puller brings one monster at a time to the camp, the tank takes it first, and the healer stays back")
         if self.grouped:
             facts.append(("you are" if self.leader is self else f"{self.leader.name} is") + " the party leader")
             facts.append("your party votes on things like pooling gil and trips to town; the majority wins, and on a tie the leader decides and has the final word")
@@ -659,6 +663,8 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         self.dead_since = None
         if self.falls and self.team and self.leader.me and self.leader.me.zone == me.zone and distance(self.leader.me.pos, me.pos) < 30:
             self.falls = 0
+        if self.pull and self._pull_step(now, dt):
+            return
         if self._in_danger(now, dt):
             return
         if self.target:
@@ -679,6 +685,9 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         if not alone:
             self._raise_need(now)
             if self._pool(now):
+                return
+            self._forget_roles()
+            if self._pull_for_person(now):
                 return
         if self._change_jobs(now) or self._shop(now) or self._do_step(now):
             return
@@ -784,7 +793,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         for e in self.me.entities.values():
             if e.player and e.id in members and e.status == ENGAGED and e.target and distance(e.pos, self.me.pos) < 30:
                 for m in self.me.entities.values():
-                    if m.index == e.target and not m.player and m.hpp > 0 and distance(m.pos, self.me.pos) < 38 and self.hands_off.get(m.id, 0) < time.monotonic() and (m.id in self.world.monsters(self.nav_zone) or m.id in self.world.notorious(self.nav_zone)):
+                    if m.index == e.target and not m.player and m.hpp > 0 and distance(m.pos, self.me.pos) < 38 and not self._hold(time.monotonic(), m) and self.hands_off.get(m.id, 0) < time.monotonic() and (m.id in self.world.monsters(self.nav_zone) or m.id in self.world.notorious(self.nav_zone)):
                         return m
         return None
 
@@ -823,7 +832,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
                 self.last_attack = now
             return
         # Mages stand back once their spells are worth more than their staff
-        back = me.job in (3, 4) and me.level >= 8 and self._someone_in_front(mob)
+        back = (me.job in (3, 4) and me.level >= 8 or self._role() == "healer" and me.job in (3, 5) and me.level >= 5) and self._someone_in_front(mob)
         route = self.nav.walk(me.pos, mob.pos) if self.nav and away > 2.2 else []
         if away > 5 and not route:
             self.hands_off[mob.id] = now + 60       # behind a wall or up a cliff: never straight at it
@@ -838,7 +847,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             self.path = route[1:] or [mob.pos]
             self._walk(dt, stop=1.8)
         self._face(mob.pos)
-        if me.job == 1 and me.level >= 5 and self.team and me.status == ENGAGED and away < 14 and now - self.last_provoke > 31:
+        if me.job == 1 and me.level >= 5 and me.party_others and self._role() in ("tank", "puller") and me.status == ENGAGED and away < 14 and now - self.last_provoke > 31:
             self.action(0x09, mob, PROVOKE)
             self.last_provoke = now
         weapon = self._usable(me.items.get(me.worn.get(0)))
@@ -904,6 +913,8 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             return p.me.id in me.party and here and (self.path or not (p.resting or p.me.hpp < 60)) and not p.me.dead
         missing = [p.name for p in self.team if p is not self and not p.busy and p is not self.crew.away and not p._waits_for_escort() and not ready(p) and not (p._job_due() and not self.crew.moogle)]
         missing += self._guests_missing()
+        if self._pull_on():
+            missing = [n for n in missing if n != self._puller().name]
         if self._told_to_go():
             # A person wants to go now. Whoever is in another zone catches up on the way
             missing = [p.name for p in self.team if p.name in missing and p.me and p.me.zone == me.zone and not p.me.dead]
@@ -979,11 +990,34 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
         names = self.world.monsters(self.nav_zone)
         if doing == "mission":
             names = self._quarry()
+        puller = self._puller()
+        if puller and puller is not self and (puller.pull or puller.target or not (self.team and self.leader is self)):
+            self.busy_until = now + 0.5     # it brings the next one
+            return
+        farming = self.benched or self.team and (self.crew.goal or doing == "farm")
+        mob = self._pick_prey(now, names, farming, doing)
+        if mob:
+            if puller and puller is not self and distance(mob.pos, me.pos) > 9:
+                if puller._ready_for_more():
+                    puller.checked[mob.id] = self.checked[mob.id]
+                    if mob.id in puller.me.entities:
+                        puller._fetch(now, puller.me.entities[mob.id])
+                self.busy_until = now + 1.5
+                return
+            return self._engage(now, mob, f"level {self.checked[mob.id][1]}")
+        if now < self.busy_until:
+            return
+        if self.task:
+            return self._no_prey(now)
+        self._wander(40 if doing == "nm" else 70)
+
+    def _pick_prey(self, now, names, farming=False, doing=None, top=99):
+        """The monster to fight next, or None. Checks the nearest ones first, which takes a moment: then busy_until is set."""
+        me = self.me
         mine = {me.id} | set(me.party)
         near = sorted((distance(e.pos, me.pos), e.id) for e in me.entities.values()
                       if not e.player and e.id in names and e.hpp == 100 and e.claim in (0, *mine)
                       and self.skip.get(e.id, 0) < now and distance(e.pos, me.pos) < 45)
-        farming = self.benched or self.team and (self.crew.goal or doing == "farm")
         if farming:
             # Farming: go for what pays best nearby
             worth = self.world.loot(self.nav_zone, self.shops["prices"])
@@ -995,7 +1029,7 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
                 self.send(0x0DD, struct.pack("<IIB3x", mob.id, mob.index, 0))
                 self.checked[key] = (now, 0, 0)
                 self.busy_until = now + 1.0
-                return
+                return None
             _, level, rating = seen
             if not rating:
                 continue
@@ -1005,12 +1039,10 @@ class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Ban
             if self.benched:
                 hardest = EVEN_MATCH - 2        # nobody there to heal it: easy prey only
             easiest = TOO_WEAK if farming or doing in ("nm", "mission") else TOO_WEAK + 1  # easy prey still pays
-            if easiest <= rating <= hardest and self.nav.there_and_back(me.pos, mob.pos):
-                return self._engage(now, mob, f"level {level}")
-            self.skip[key] = now + (120 if rating > hardest else 600)
-        if self.task:
-            return self._no_prey(now)
-        self._wander(40 if doing == "nm" else 70)
+            if easiest <= rating <= hardest and level <= top and self.nav.there_and_back(me.pos, mob.pos):
+                return mob
+            self.skip[key] = now + (120 if rating > hardest or level > top else 600)
+        return None
 
     def _hunting_ground(self):
         if self.task:

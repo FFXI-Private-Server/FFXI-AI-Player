@@ -1,0 +1,302 @@
+"""Who does what in a party: one tanks, one pulls, one heals, the rest do damage.
+
+The puller fetches one monster at a time to the camp, which is wherever the leader or the person they are with stands.
+The tank takes it first; the others wait a moment, so that it stays on the tank.
+"""
+import logging
+import random
+import re
+
+from .names import mentions
+from .nav import distance
+
+log = logging.getLogger("roles")
+
+WAR, MNK, WHM, BLM, RDM, THF, PLD, DRK, BST, BRD, RNG, SAM, NIN, DRG, SMN = range(1, 16)
+TANKS = (PLD, NIN, WAR, DRK, SAM, MNK, DRG, BST, THF)
+HEALERS = (WHM, RDM, SMN)
+PULLERS = (THF, RNG, BRD, NIN, MNK, SAM, DRK, BST, DRG, RDM, WAR, PLD, BLM)
+ROLES = ("tank", "healer", "puller")
+ENGAGED, HEALING = 1, 33
+PROVOKE = 35
+CAMP = 12               # a monster this close to the camp has arrived
+GO_TIME, BACK_TIME = 45, 40
+STANDS_STILL = 7        # seconds until a person who stopped walking wants a fight here
+TANK_FIRST = 4          # seconds the others leave it to the tank
+ABOVE_LOWEST = 5        # a pulled monster is at most this many levels above the lowest in the party
+
+TAKE = re.compile(r"\b(i'?ll|i will|let me|i can|i wanna|i want to|i'?m|i am)\s+(be\s+|do\s+)?(the\s+|a\s+)?(tank|pull|heal)(ing|er|s)?\b(?!\s+(low|full|level))", re.I)
+STOP = re.compile(r"\b(don'?t|do not|stop|no more|quit|no)\s+(the\s+)?pull(ing|s)?\b|\bhold (the )?pulls?\b", re.I)
+PULL = re.compile(r"\b(start|keep|go|please|you|someone|somebody|can|need|lets|let'?s)\b.{0,20}\bpull(ing|er|s)?\b|^\W*pull\b", re.I)
+GIVE = re.compile(r"\b(you|should|can|be|is|go|please)?\s*\b(tank|pull|heal)(er|s|ing)?\b", re.I)
+NAMES = {"tank": "tank", "pull": "puller", "heal": "healer"}
+
+
+def assign(members, claims=None):
+    """{"tank", "healer", "puller": name or None}. `members` is [(name, job, is it an AI player?)]; claims {role: name} come first.
+    A person only pulls if they say so: they decide for themselves when to fight."""
+    names, found, claims = {m[0] for m in members}, {}, claims or {}
+    for role in ROLES:
+        if claims.get(role) in names:
+            found[role] = claims[role]
+    taken = set(found.values())
+    for role, order in (("healer", HEALERS), ("tank", TANKS), ("puller", PULLERS)):
+        if role in found:
+            continue
+        able = [m for m in members if m[1] in order and m[0] not in taken and (role != "puller" or m[2])]
+        best = min(able, key=lambda m: (order.index(m[1]), m[0]), default=None)
+        if not best and role == "puller":       # better the tank than nobody
+            best = next((m for m in members if m[0] == found.get("tank") and m[2]), None)
+        found[role] = best[0] if best else None
+        taken.add(found[role])
+    return found
+
+
+def order_of(text, ai_names):
+    """What a person says about the roles: ("take", role), ("give", role, AI name), "stop", "pull" or None."""
+    if len(text.split()) > 12:
+        return None
+    if STOP.search(text):
+        return "stop"
+    if "?" in text and not re.search(r"\b(can|could|will|would) (you|someone|somebody)\b", text, re.I):
+        return None
+    took = TAKE.search(text)
+    if took:
+        return "take", NAMES[took[4].lower()]
+    named = next((n for n in ai_names if mentions(text, n)), None)
+    gave = GIVE.search(text)
+    if named and gave and gave[2] and not re.search(r"\b(heal|tank) (me|him|her|them|us|kb\w*)\b", text, re.I):
+        return "give", NAMES[gave[2].lower()], named
+    return "pull" if PULL.search(text) else None
+
+
+class Roles:
+    """The part of Player that knows its job in the party."""
+
+    pull = None                         # {"id", "stage": go, back or there, "since"}: what it is fetching
+    no_pull = False
+    claims = {}                         # role -> who a person gave it to
+    person_at = (None, 0.0)             # where the person stood, since when
+    next_pull = 0.0
+
+    def _roles(self):
+        me, ai = self.me, self.c["ai_names"]
+        members = [(m.name, (me.job if m.id == me.id else m.job), m.name in ai) for m in me.party.values() if m.name]
+        if self.name not in [m[0] for m in members]:
+            members.append((self.name, me.job, True))
+        return assign(members, self.claims)
+
+    def _role(self):
+        """Its own: "tank", "healer", "puller" or "damage dealer"."""
+        return next((r for r, n in self._roles().items() if n == self.name), "damage dealer")
+
+    def _puller(self):
+        """The AI player who pulls for this party, if it is here and can."""
+        me = self.me
+        if len(me.party) < 3:
+            return None                 # two just fight side by side
+        name = self._roles()["puller"]
+        p = self if name == self.name else next((p for p in self.everyone if p.name == name and p.me and p.me.id in me.party), None)
+        return p if p and p.nav_zone == self.nav_zone and not p.me.dead and not p._alone() and distance(p.me.pos, me.pos) < 60 else None
+
+    def _roles_said(self, short=False):
+        """The roles in words, for chat."""
+        r = self._roles()
+        said = [f"{r[k]} {verb}" for k, verb in (("tank", "tanks"), ("puller", "pulls"), ("healer", "heals")) if r[k]]
+        return ", ".join(said) + ("" if short else ", everyone else does damage")
+
+    # ---- the puller ----
+
+    def _camp_spot(self):
+        """Where the monsters go: to the person, if there is one here, else to the leader."""
+        entities = self.me.entities
+        people = [entities[m.id] for m in self.me.party_others if m.name not in self.c["ai_names"] and m.id in entities]
+        if people:
+            return min((e.pos for e in people), key=lambda at: distance(at, self.me.pos))
+        boss = self.leader.me if self.team and self.leader is not self else None
+        return boss.pos if boss and boss.zone == self.me.zone else self.pull["from"] if self.pull else self.me.pos
+
+    def _fetch(self, now, mob):
+        """Goes for this monster. Called by the leader, or by itself."""
+        self.pull = {"id": mob.id, "stage": "go", "since": now, "from": self.me.pos, "tried": 0.0}
+        self.path, self.resting = [], False
+        log.info("pulling a %s, level %s", self._monster(mob.id), self.checked.get(mob.id, (0, "?"))[1])
+        if random.random() < 0.3:
+            name = self._monster(mob.id)
+            self._say_to_party(now, f"You are going to pull a {name} to the camp. Tell them it's coming.", (name,), fallback=f"pulling a {name}, get ready", urgency=1)
+
+    def _ready_for_more(self):
+        """Is everyone in the party who is here healthy enough for the next one?"""
+        me = self.me
+        for m in me.party_others:
+            if m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < 50 and (m.hpp < 65 or me.entities[m.id].status in (ENGAGED, HEALING)):
+                return False
+        healer = next((p for p in self.everyone if p.name == self._roles()["healer"] and p.me), None)
+        return me.hpp >= 65 and not me.dead and not (healer and (healer.resting or healer.me.mpp < 40))
+
+    def _pull_for_person(self, now):
+        """With a person in the party: once they stand still somewhere with monsters, the puller starts. True while busy with that."""
+        me = self.me
+        people = [m for m in me.party_others if m.name not in self.c["ai_names"]]
+        order = self.crew.order if self.team else None
+        if not people or self.no_pull or self.pull or not self.nav_zone or self.path or (order and order["kind"] in ("stay", "rest", "hunt")) or (self.task and self.task["kind"] != "hunt"):
+            return False
+        here = next((me.entities[m.id] for m in people if m.id in me.entities), None)
+        if not here or distance(here.pos, me.pos) > 25 or not self.world.monsters(self.nav_zone):
+            self.person_at = (None, now)
+            return False
+        if self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:
+            self.person_at = (here.pos, now)
+        if now - self.person_at[1] < STANDS_STILL or now < self.next_pull or now < self.busy_until or self._puller() is not self:
+            return False
+        if self._foes(now) or not self._ready_for_more():
+            return False
+        lowest = min([m.level for m in me.party.values() if m.level] or [me.level])
+        mob = self._pick_prey(now, self.world.monsters(self.nav_zone), top=lowest + ABOVE_LOWEST)
+        if not mob:
+            if now >= self.busy_until:
+                self.next_pull = now + 5
+            return now < self.busy_until
+        self._fetch(now, mob)
+        return True
+
+    def _pull_over(self, now, why=None):
+        if why:
+            log.info("no pull: %s", why)
+            self.skip[self.pull["id"]] = now + 120
+            if self.me.status == ENGAGED:
+                self.action(0x04, self.me)
+        self.pull, self.path, self.next_pull = None, [], now + 3
+
+    def _pull_step(self, now, dt):
+        """The puller's work. True while it keeps it from everything else."""
+        me, pull = self.me, self.pull
+        mob = me.entities.get(pull["id"])
+        if self.flight or me.dead or not mob or mob.hpp == 0:
+            self._pull_over(now)
+            return False
+        if pull["stage"] == "there":
+            if now - pull["since"] > 60 or not self.target:
+                self._pull_over(now)
+            return False
+        if now < self.casting_until:
+            return True
+        spent = now - pull["since"]
+        if me.status == HEALING:
+            if now - pull["tried"] > 2:
+                pull["tried"] = now
+                self.send(0x0E8, b"\x02\0\0\0")
+            return True
+        if pull["stage"] == "go":
+            if mob.id in self.foes or self._foes(now) or mob.hpp < 100 and mob.claim in me.party:
+                pull.update(stage="back", since=now)
+                self.path = []
+                return True
+            if spent > GO_TIME or mob.claim not in (0, me.id, *me.party):
+                self._pull_over(now, "someone else has it" if spent <= GO_TIME else "couldn't get to it")
+                return True
+            away = distance(me.pos, mob.pos)
+            self._face(mob.pos)
+            if now - pull["tried"] > 3 and self._provoke_it(now, mob, away):
+                pull["tried"] = now
+                return True
+            if away > 2:
+                route = self.nav.walk(me.pos, mob.pos)
+                if not route:
+                    self._pull_over(now, "no way to it")
+                    return True
+                self.path = route[1:] or [mob.pos]
+                self._walk(dt, stop=1.6)
+            return True
+        camp = self._camp_spot()
+        if distance(me.pos, camp) < 5 or spent > BACK_TIME or not (self.path or self._go(camp)):
+            pull.update(stage="there", since=now)
+            self.path = []
+            foe = mob if distance(mob.pos, me.pos) < 40 else None
+            if foe:
+                self._engage(now, foe, "pulled it to the camp")
+            else:
+                self._pull_over(now)
+            return False
+        if self.path and distance(self.path[-1], camp) > 8 and not self._go(camp):      # the camp moved
+            return True
+        self._walk(dt)
+        return True
+
+    def _provoke_it(self, now, mob, away):
+        """Makes it angry from as far as it can. True if it did something."""
+        me = self.me
+        if me.job == WAR and me.level >= 5 and away < 15 and now - self.last_provoke > 31:
+            self.action(0x09, mob, PROVOKE)
+            self.last_provoke = now
+            return True
+        spells = [(s["mp"], k, s) for k, s in self.shops["spells"].items() if k in me.spells and s["kind"] in ("weaken", "nuke") and me.mp >= s["mp"] and s["jobs"].get(me.job, 99) <= me.level]
+        if spells and away < 18 and now - self.last_cast > 7:
+            _, spell, s = min(spells, key=lambda x: x[:2])
+            self.action(0x03, mob, spell)
+            self.last_cast, self.casting_until, self.path = now, now + s["cast"] + 1, []
+            return True
+        if away < 6 and me.status != ENGAGED:
+            self.action(0x02, mob)
+            return True
+        return False
+
+    # ---- everyone else ----
+
+    def _hold(self, now, mob):
+        """Should it still leave this monster alone? Until the puller has brought it, and then a moment for the tank."""
+        p = self._puller()
+        pull = p.pull if p and p is not self else None
+        if not pull or pull["id"] != mob.id or p.me.hpp < 35:
+            return False
+        victim = self.foe_on.get(mob.id)
+        if victim and victim != p.me.id and mob.id in self.foes:
+            return False                # it went for someone else
+        if pull["stage"] != "there":
+            return distance(mob.pos, self.me.pos) > CAMP or pull["stage"] == "go"
+        tank = self._roles()["tank"]
+        if tank in (None, self.name, p.name) or now - pull["since"] > TANK_FIRST:
+            return False
+        e = next((e for m in self.me.party_others if m.name == tank and (e := self.me.entities.get(m.id))), None)
+        return bool(e and e.hpp > 0 and e.status != ENGAGED and distance(e.pos, mob.pos) < 25)
+
+    def _pull_on(self):
+        """Is the puller on its way? The leader waits for it."""
+        p = self._puller()
+        return bool(p and p is not self and p.pull and p.pull["stage"] != "there")
+
+    # ---- what a person says about it ----
+
+    def _hears_roles(self, now, channel, sender, text):
+        """A person hands out the roles. True if that is all there is to it."""
+        if sender not in [m.name for m in self.me.party_others]:
+            return False
+        order = order_of(text, [n for n in self.c["ai_names"] if n in [m.name for m in self.me.party.values()]])
+        if not order:
+            return False
+        if order == "stop":
+            self.no_pull = True
+            if self.pull and self.pull["stage"] == "go":
+                self._pull_over(now, f"{sender} said so")
+            words = ("OK, no more pulling until you say so.", ("pull",))
+        elif order == "pull":
+            self.no_pull, self.person_at, self.next_pull = False, (self.person_at[0], now - STANDS_STILL), 0.0
+            self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
+            who = self._roles()["puller"]
+            words = (f"OK, {who} pulls.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))
+        else:
+            role, who = order[1], sender if order[0] == "take" else order[2]
+            self.claims = {r: n for r, n in self.claims.items() if n != who} | {role: who}
+            if role == "puller":
+                self.no_pull = False
+            words = (f"OK, you're the {role}. {self._roles_said()}." if who == sender else f"OK, {who} is the {role} now. {self._roles_said()}.", (role,))
+        log.info("%s about the roles: %s", sender, order)
+        if self._speaks_first(text):
+            self.talking_to[sender] = now
+            self._tell(now, sender, *words, channel)
+        return True
+
+    def _forget_roles(self):
+        """What a person arranged is over when they are gone."""
+        if (self.claims or self.no_pull) and not any(m.name not in self.c["ai_names"] for m in self.me.party_others):
+            self.claims, self.no_pull = {}, False

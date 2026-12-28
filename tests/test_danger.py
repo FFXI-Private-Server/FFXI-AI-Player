@@ -12,12 +12,13 @@ class P(Danger):
     def __init__(self, id, name):
         self.name, self.sent, self.said, self.acted = name, [], [], []
         self.me = NS(id=id, index=id, level=10, hpp=100, dead=False, status=0, pos=(0.0, 0.0, 0.0), entities={}, party={}, party_others=[])
-        self.crew, self.foes, self.checked, self.hands_off, self.target, self.path, self.resting = None, {}, {}, {}, None, [], False
+        self.crew, self.foes, self.foe_on, self.checked, self.hands_off, self.target, self.path, self.resting = None, {}, {}, {}, {}, None, [], False
         self.nav_zone, self.leaving_at = "here", 0
         self.levels = {900: 10, 901: 10, 902: 25}
         self.world = NS(monsters=lambda z: {900: "Bee", 901: "Yagudo", 902: "Dragon"}, notorious=lambda z: {}, spawn_levels=lambda z: self.levels, exits={"here": [LINE]}, title=lambda s: s.replace("_", " "))
         self.nav = NS(path=lambda a, b: [a, b])
         self.c = {"ai_names": ["[AI]Bert", "[AI]Lana"]}
+    def _hold(self, now, mob): return False
     def _monster(self, id): return self.world.monsters("here")[id]
     def _say_to_party(self, now, words, *a, **k): self.said.append(words)
     def _engage(self, now, mob, why): self.target = mob

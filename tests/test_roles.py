@@ -1,0 +1,176 @@
+import time
+import unittest
+from types import SimpleNamespace as NS
+
+from aiplayer.nav import distance
+from aiplayer.roles import BLM, ENGAGED, MNK, RDM, THF, WAR, WHM, Roles, assign, order_of
+from aiplayer.state import Entity, Member
+
+AI = ["[AI]Nara", "[AI]Tomo", "[AI]Popo", "[AI]Sha", "[AI]Kuku"]
+JOBS = [WAR, MNK, WHM, BLM, THF]
+
+
+def names(*jobs):
+    return [(n, j, True) for n, j in zip(AI, jobs)]
+
+
+class Who(unittest.TestCase):
+    def test_everyone_has_a_job(self):
+        self.assertEqual(assign(names(*JOBS)), {"tank": AI[0], "healer": AI[2], "puller": AI[4]})
+        self.assertEqual(assign(names(WAR, WAR, WHM, BLM, RDM))["puller"], AI[4])
+
+    def test_a_person_never_has_to_pull(self):
+        found = assign(names(WAR, MNK, WHM) + [("Kbtaru", THF, False)])
+        self.assertEqual(found["puller"], AI[1])
+
+    def test_the_tank_pulls_if_nobody_else_can(self):
+        found = assign(names(WAR, WHM))
+        self.assertEqual((found["tank"], found["puller"]), (AI[0], AI[0]))
+
+    def test_what_a_person_said_goes_first(self):
+        found = assign(names(*JOBS) + [("Kbtaru", WAR, False)], {"tank": "Kbtaru", "puller": AI[1]})
+        self.assertEqual((found["tank"], found["puller"], found["healer"]), ("Kbtaru", AI[1], AI[2]))
+        self.assertEqual(assign(names(*JOBS), {"tank": "Gone"})["tank"], AI[0])
+
+
+class Words(unittest.TestCase):
+    def test_orders(self):
+        for text, meant in {
+            "i'll tank": ("take", "tank"), "ill pull": ("take", "puller"), "let me heal": ("take", "healer"), "I am the puller": ("take", "puller"),
+            "sha you pull": ("give", "puller", AI[3]), "Nara tank please": ("give", "tank", AI[0]),
+            "stop pulling": "stop", "dont pull": "stop", "hold pulls": "stop",
+            "start pulling": "pull", "pull": "pull", "can someone pull": "pull", "lets pull": "pull",
+        }.items():
+            self.assertEqual(order_of(text, AI), meant, text)
+
+    def test_other_talk(self):
+        for text in ("who is pulling?", "popo heal me", "nice weather", "lets go to giddeus", "i am low on mp", "what is a tank"):
+            self.assertIsNone(order_of(text, AI), text)
+
+
+class P(Roles):
+    def __init__(self, id, name, job):
+        self.name, self.said = name, []
+        self.me = NS(id=id, job=job, level=10, hpp=100, mpp=100, mp=50, zone=145, dead=False, status=0, speed=5, pos=(0.0, 0.0, 0.0), entities={}, party={}, party_others=[], spells=set())
+        self.nav_zone, self.target, self.flight, self.path, self.resting = "here", None, None, [], False
+        self.foes, self.foe_on, self.checked, self.skip, self.task = {}, {}, {}, {}, None
+        self.last_provoke = self.last_cast = self.casting_until = self.busy_until = 0.0
+        self.c, self.shops, self.talking_to = {"ai_names": AI}, {"spells": {}}, {}
+        self.nav = NS(walk=lambda a, b: [a, b])
+        self.world = NS(monsters=lambda z: {900: "Bee"})
+        self.acted, self.sent = [], []
+    def _alone(self): return False
+    def _monster(self, id): return "Bee"
+    def _foes(self, now): return [self.me.entities[i] for i in self.foes]
+    def _face(self, at): pass
+    def _say_to_party(self, *a, **k): pass
+    def _tell(self, now, who, words, *a): self.said.append(words)
+    def _speaks_first(self, text): return self.name == AI[0]
+    def _pick_prey(self, now, names, top=99, **k): self.top = top; return self.me.entities[900]
+    def _engage(self, now, mob, why): self.target = mob
+    def _go(self, spot): self.path = [spot]; return True
+    def send(self, kind, body=b""): self.sent.append(kind)
+    def action(self, n, who, *a): self.acted.append(n)
+    def _walk(self, dt, stop=0.0):
+        to, far = self.path[0], distance(self.me.pos, self.path[0])
+        step = min(1, self.me.speed * dt / far) if far else 1
+        self.me.pos = tuple(a + (b - a) * step for a, b in zip(self.me.pos, to))
+        if step == 1:
+            self.path.pop(0)
+
+
+def party():
+    """Five AI players around Kbtaru, level 3, with a monster 30 away."""
+    players = [P(i + 1, n, j) for i, (n, j) in enumerate(zip(AI, JOBS))]
+    members = [Member(p.me.id, name=p.name, level=10, job=p.me.job) for p in players] + [Member(50, name="Kbtaru", level=3, job=WAR)]
+    crew = NS(players=players, order=None)
+    mob = Entity(900, 900, pos=(30.0, 0.0, 0.0))
+    for p in players:
+        p.everyone, p.crew, p.team, p.leader = players, crew, players, players[0]
+        p.claims = {"tank": AI[0]}      # Kbtaru is a warrior too
+        p.me.party = {m.id: m for m in members}
+        p.me.party_others = [m for m in members if m.id != p.me.id]
+        p.me.entities = {i: Entity(i, i, player=True) for i in (1, 2, 3, 4, 5, 50) if i != p.me.id} | {900: mob}
+    return players, mob
+
+
+class Pulling(unittest.TestCase):
+    def setUp(self):
+        self.players, self.mob = party()
+        self.tank, self.monk, self.healer, _, self.thief = self.players
+        self.now = time.monotonic()
+
+    def waits(self, p, seconds):
+        for _ in range(int(seconds * 2)):
+            self.now += 0.5
+            if p._pull_for_person(self.now):
+                return True
+        return False
+
+    def test_only_the_puller_once_the_person_stands_still(self):
+        self.assertFalse(self.waits(self.tank, 20))
+        self.assertFalse(self.waits(self.thief, 6))
+        self.assertTrue(self.waits(self.thief, 3))
+        self.assertEqual(self.thief.pull["id"], 900)
+        self.assertEqual(self.thief.top, 8)         # not too strong for a level 3
+
+    def test_not_while_someone_rests_or_is_hurt(self):
+        self.healer.resting = True
+        self.assertFalse(self.waits(self.thief, 30))
+        self.healer.resting = False
+        self.thief.me.party_others[-1].hpp = 40
+        self.assertFalse(self.waits(self.thief, 30))
+
+    def test_the_whole_pull(self):
+        self.assertTrue(self.waits(self.thief, 9))
+        for p in self.players[:4]:
+            self.assertTrue(p._hold(self.now, self.mob))    # nobody runs after it
+        for _ in range(100):
+            self.now += 0.4
+            busy = self.thief._pull_step(self.now, 0.4)
+            if 0x02 in self.thief.acted and 900 not in self.thief.foes:
+                self.thief.foes[900], self.mob.claim = self.now, 5     # it is angry now
+            if self.thief.foes:
+                self.mob.pos = self.thief.me.pos
+            for p in self.players:
+                if p is not self.thief:
+                    p.foes, p.foe_on = dict(self.thief.foes), {900: 5} if self.thief.foes else {}
+            if not busy:
+                break
+        self.assertLess(distance(self.mob.pos, (0, 0, 0)), 6)
+        self.assertIs(self.thief.target, self.mob)
+        self.assertFalse(self.tank._hold(self.now, self.mob))       # the tank takes it
+        self.assertTrue(self.monk._hold(self.now, self.mob))        # the rest a moment later
+        self.monk.me.entities[1].status = ENGAGED
+        self.assertFalse(self.monk._hold(self.now, self.mob))
+
+    def test_help_the_puller_when_it_goes_wrong(self):
+        self.assertTrue(self.waits(self.thief, 9))
+        self.thief.me.hpp = 20
+        self.assertFalse(self.monk._hold(self.now, self.mob))
+
+    def test_a_monster_on_someone_else_is_fought(self):
+        self.assertTrue(self.waits(self.thief, 9))
+        self.monk.foes, self.monk.foe_on = {900: self.now}, {900: 3}
+        self.assertFalse(self.monk._hold(self.now, self.mob))
+
+    def test_someone_elses_monster_is_left_alone(self):
+        self.assertTrue(self.waits(self.thief, 9))
+        self.mob.claim = 77
+        self.thief._pull_step(self.now + 1, 0.4)
+        self.assertIsNone(self.thief.pull)
+
+    def test_a_person_hands_out_the_roles(self):
+        for p in self.players:
+            self.assertTrue(p._hears_roles(self.now, 4, "Kbtaru", "stop pulling"))
+        self.assertFalse(self.waits(self.thief, 30))
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "tomo you pull")
+        self.assertTrue(self.waits(self.monk, 9))
+        self.assertFalse(self.waits(self.thief, 9))
+        self.assertEqual(len(self.tank.said), 2)
+        self.assertFalse(self.tank._hears_roles(self.now, 4, "Stranger", "stop pulling"))
+
+
+if __name__ == "__main__":
+    unittest.main()

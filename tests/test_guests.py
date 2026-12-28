@@ -150,6 +150,8 @@ class P(Partying, Guests):
     def _team(self): return [p for p in self.team if p.free]
     def _where(self): return "(J-9) Here"
     def _remember(self, what): pass
+    def _roles(self): return {"tank": "Bert", "puller": "Dric", "healer": "Lana"}
+    def _roles_said(self): return "Bert tanks, Dric pulls, Lana heals"
 
 
 class Joining(unittest.TestCase):

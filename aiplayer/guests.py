@@ -356,6 +356,9 @@ class Guests:
         self._remember(f"{name} joined the party")
         here = self._where()
         self._say_to_party(now, f"Welcome {name}! We're at {here} and coming to you. Where do you want to go?", (name, here), urgency=0)
+        roles = self._roles()
+        if roles["puller"] and name in [m.name for m in self.me.party_others]:
+            self._say_to_party(now, f"Our jobs: {self._roles_said()}. When {name} stops somewhere, {roles['puller']} starts pulling.", tuple(n for n in roles.values() if n))
 
     def _guest_left(self, now, name):
         crew = self.crew

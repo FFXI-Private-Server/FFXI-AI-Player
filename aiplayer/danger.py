@@ -59,7 +59,7 @@ class Danger:
         """Something was done to someone. Remembers it if that was a monster going for this player or its party."""
         mob = self.me.entities.get(actor)
         if mob and (target == self.me.id or target in self.me.party) and self._is_monster(mob):
-            self.foes[actor] = now
+            self.foes[actor], self.foe_on[actor] = now, target
 
     def _foes(self, now):
         entities = self.me.entities
@@ -93,7 +93,7 @@ class Danger:
         """Joins the fight when the party is attacked, or runs. True while running."""
         if self.flight:
             return self._run(now, dt)
-        foes = self._foes(now)
+        foes = [f for f in self._foes(now) if not self._hold(now, f)]
         if not foes:
             return False
         if now > self.next_look:

@@ -1,0 +1,122 @@
+import unittest
+from types import SimpleNamespace as NS
+
+from aiplayer.danger import ENGAGED, Danger, told, too_dangerous
+from aiplayer.state import Entity, Member
+
+SIX = [(10, 100)] * 6
+LINE = ("abcd", (100.0, 0.0, 0.0), "Safe_Place")
+
+
+class P(Danger):
+    def __init__(self, id, name):
+        self.name, self.sent, self.said, self.acted = name, [], [], []
+        self.me = NS(id=id, index=id, level=10, hpp=100, dead=False, status=0, pos=(0.0, 0.0, 0.0), entities={}, party={}, party_others=[])
+        self.crew, self.foes, self.checked, self.hands_off, self.target, self.path, self.resting = None, {}, {}, {}, None, [], False
+        self.nav_zone, self.leaving_at = "here", 0
+        self.levels = {900: 10, 901: 10, 902: 25}
+        self.world = NS(monsters=lambda z: {900: "Bee", 901: "Yagudo", 902: "Dragon"}, notorious=lambda z: {}, spawn_levels=lambda z: self.levels, exits={"here": [LINE]}, title=lambda s: s.replace("_", " "))
+        self.nav = NS(path=lambda a, b: [a, b])
+        self.c = {"ai_names": ["[AI]Bert", "[AI]Lana"]}
+    def _monster(self, id): return self.world.monsters("here")[id]
+    def _say_to_party(self, now, words, *a, **k): self.said.append(words)
+    def _engage(self, now, mob, why): self.target = mob
+    def _go(self, spot): self.path = [spot]; return True
+    def _walk(self, dt): self.me.pos = tuple(a + (b - a) * 0.5 for a, b in zip(self.me.pos, self.path[0]))
+    def send(self, kind, body=b""): self.sent.append(kind)
+    def action(self, n, who, *a): self.acted.append(n)
+
+
+def party(person_status=0):
+    a, b = P(1, "[AI]Bert"), P(2, "[AI]Lana")
+    crew = NS(players=[a, b], activity=None)
+    members = [Member(1, name=a.name, level=10), Member(2, name=b.name, level=10), Member(50, name="Kbtaru", level=5)]
+    for p in (a, b):
+        p.crew = crew
+        p.me.party = {m.id: m for m in members}
+        p.me.party_others = [m for m in members if m.id != p.me.id]
+        p.me.entities = {i: Entity(i, i, player=True) for i in (1, 2, 50) if i != p.me.id} | {i: Entity(i, i, pos=(5.0, 0.0, 0.0)) for i in (900, 901, 902)}
+        p.me.entities[50].status = person_status
+    return a, b
+
+
+class Odds(unittest.TestCase):
+    def test_fight(self):
+        for who, foes in ((SIX, [(10, 100, False)]), (SIX, [(10, 100, False)] * 4), (SIX, [(15, 100, False)]), ([(10, 100)], [(10.5, 100, False)]), ([(10, 40)], [(11, 20, False)])):
+            self.assertFalse(too_dangerous(who, foes), foes)
+
+    def test_run(self):
+        for who, foes in ((SIX, [(18, 100, False)]), (SIX, [(10, 100, False)] * 9), ([(10, 100)], [(10, 100, False)] * 2), ([(10, 100)], [(12, 100, False)]), ([(10, 25)] * 6, [(14, 100, False)] * 2)):
+            self.assertTrue(too_dangerous(who, foes), foes)
+
+
+class Words(unittest.TestCase):
+    def test_told(self):
+        for text in ("run", "RUN!!", "run away", "guys run", "lets get out of here", "zone!", "dont fight it", "everyone run"):
+            self.assertEqual(told(text), "run", text)
+        for text in ("fight it", "kill it", "attack!", "don't run", "help me", "stand and fight"):
+            self.assertEqual(told(text), "fight", text)
+        for text in ("run to giddeus", "should we run?", "what a nice day", "running low on mp"):
+            self.assertIsNone(told(text), text)
+
+
+class Attacked(unittest.TestCase):
+    def test_everyone_helps_whoever_is_attacked(self):
+        for victim in (1, 2, 50):
+            for p in party():
+                p._attacked(100, 900, victim)
+                self.assertFalse(p._in_danger(100, 0.4))
+                self.assertEqual(p.target.id, 900)
+
+    def test_not_for_strangers_or_players(self):
+        a, _ = party()
+        a._attacked(100, 900, 77)
+        a._attacked(100, 50, 1)
+        self.assertFalse(a._in_danger(100, 0.4))
+        self.assertIsNone(a.target)
+
+    def test_all_run_together_and_leave_the_zone(self):
+        a, b = party()
+        a._attacked(100, 902, 50)
+        self.assertTrue(a._in_danger(100, 0.4))
+        self.assertTrue(b.flight and b._in_danger(100, 0.4))
+        self.assertIn("Safe Place", a.said[0])
+        self.assertEqual(b.said, [])
+        for i in range(10):
+            a.foes[902] = 100 + i
+            a._in_danger(100 + i, 0.4)
+        self.assertIn(0x05E, a.sent)
+
+    def test_a_person_who_fights_is_not_left_behind(self):
+        a, _ = party(person_status=ENGAGED)
+        a._attacked(100, 902, 50)
+        self.assertFalse(a._in_danger(100, 0.4))
+        self.assertEqual(a.target.id, 902)
+
+    def test_a_person_has_the_last_word(self):
+        a, b = party()
+        a._walk = lambda dt: None
+        a._attacked(100, 902, 50)
+        a._in_danger(100, 0.4)
+        self.assertFalse(a._hears_danger(101, 4, "Kbtaru", "fight it"))
+        self.assertIsNone(a.flight)
+        self.assertFalse(a._in_danger(101.5, 0.4))
+        self.assertEqual(a.target.id, 902)
+        self.assertTrue(a._hears_danger(102, 4, "Kbtaru", "run!"))
+        self.assertTrue(a._in_danger(102.5, 0.4) and b.flight)
+        self.assertIsNone(a.target)
+
+    def test_words_mean_nothing_special_in_peace(self):
+        a, _ = party()
+        self.assertFalse(a._hears_danger(100, 4, "Kbtaru", "run!"))
+        self.assertIsNone(a.flight)
+
+    def test_stops_when_nothing_follows(self):
+        a, _ = party()
+        a._attacked(100, 902, 1)
+        a._in_danger(100, 0.4)
+        a._go = lambda spot: setattr(a, "path", [spot]) or True
+        a._walk = lambda dt: None
+        self.assertTrue(a._in_danger(105, 0.4))
+        self.assertFalse(a._in_danger(121, 0.4))
+        self.assertIsNone(a.flight)

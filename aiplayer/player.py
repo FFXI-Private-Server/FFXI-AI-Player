@@ -21,6 +21,7 @@ from .nav import distance
 from .net import TRADE_CANCEL, Connection, Lobby
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
 from .company import BRING, Company
+from .danger import BREATHER, Danger
 from .goals import Goals, activity_order
 from .shopping import Shopping
 from .state import State
@@ -52,7 +53,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
+class Player(Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
@@ -86,7 +87,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.path, self.exit = [], None
         self.target = None
         self.fight_started = self.last_hit = self.last_attack = 0.0
-        self.checked, self.skip, self.hands_off = {}, {}, {}
+        self.checked, self.skip, self.hands_off, self.foes = {}, {}, {}, {}
         self.ready_at = self.leaving_at = self.busy_until = 0.0
         self.resting = False
         self.last_cast = self.casting_until = 0.0
@@ -197,6 +198,9 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.seeking = None             # sent again in every zone, so that it can't get stuck
         self.ready_at = now + 3.0
         self.counts["zones"] += 1
+        if self.flight:
+            log.info("got away")
+            self.flight, self.breath_until = None, now + BREATHER
         slug = self.world.slugs.get(me.zone)
         if self.nav:
             self.nav.close()
@@ -214,9 +218,10 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.path = []
 
     def on_action(self, now, actor, command, target):
+        self._attacked(now, actor, target)
         if target == self.me.id and actor in self.me.entities and not self.me.entities[actor].player:
             self.last_hit = now
-            if not self.target:
+            if not self.target and not self.flight:
                 self._engage(now, self.me.entities[actor], "it attacked me")
 
     def on_message(self, now, actor, target, a, b, number):
@@ -297,6 +302,8 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.talk.append((now, sender, channel, text, self.name))
         log.info("%s (%s): %s", sender, {0: "say", 1: "shout", 3: "tell", 4: "party"}[channel], text)
         self._write_down(sender, channel, text, self.name if channel == TELL else None)
+        if channel in (SAY, PARTY) and self._hears_danger(now, channel, sender, text):
+            return
         named = mentions(text, self.name)
         recent = now - self.talking_to.get(sender, -999) < 90
         if channel == TELL or named or (channel == SAY and recent) or (channel == PARTY and (len(self.me.party) <= 2 or recent)):
@@ -346,7 +353,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     def _speaks_first(self, text):
         """Of several AI players in a person's party, one answers: whoever was named, or the first."""
         here = sorted(m.name for m in self.me.party.values() if m.name in self.c["ai_names"])
-        named = [n for n in here if n.lower() in text.lower()]
+        named = [n for n in here if mentions(text, n)]
         return (named or here or [self.name])[0] == self.name
 
     def _understood(self, now, asked, channel, sender, text, answer):
@@ -633,6 +640,8 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self.dead_since = None
         if self.falls and self.team and self.leader.me and self.leader.me.zone == me.zone and distance(self.leader.me.pos, me.pos) < 30:
             self.falls = 0
+        if self._in_danger(now, dt):
+            return
         if self.target:
             return self._fight(now, dt)
         self._tidy(now)
@@ -646,7 +655,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         helped = None if alone or changing else self._party_target()
         if helped:
             return self._engage(now, helped, "helping the party")
-        if self.leaving_since or self._rest(now):
+        if self.leaving_since or self._rest(now) or now < self.breath_until:
             return
         if not alone:
             self._raise_need(now)
@@ -719,7 +728,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             self.falls += 1
             if self.team:
                 self.crew.wins = -5  # pick easier fights for a while
-            self.target, self.path, self.resting = None, [], False
+            self.target, self.path, self.resting, self.flight = None, [], False, None
             log.info("knocked out")
         elif now - self.dead_since > self.c.get("wait_for_raise", 30):
             self.action(0x0B, self.me)
@@ -756,13 +765,15 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         for e in self.me.entities.values():
             if e.player and e.id in members and e.status == ENGAGED and e.target and distance(e.pos, self.me.pos) < 30:
                 for m in self.me.entities.values():
-                    if m.index == e.target and not m.player and m.hpp > 0 and self.hands_off.get(m.id, 0) < time.monotonic() and (m.id in self.world.monsters(self.nav_zone) or m.id in self.world.notorious(self.nav_zone)):
+                    if m.index == e.target and not m.player and m.hpp > 0 and distance(m.pos, self.me.pos) < 38 and self.hands_off.get(m.id, 0) < time.monotonic() and (m.id in self.world.monsters(self.nav_zone) or m.id in self.world.notorious(self.nav_zone)):
                         return m
         return None
 
     def _engage(self, now, entity, why):
         self.target, self.fight_started, self.path, self.resting = entity, now, [], False
         self.last_attack, self.weakened = 0.0, set()
+        if why.endswith("said so"):
+            self.stand_until = now + 120        # a person wants this fight
         log.info("fighting a %s (%s)", self._monster(entity.id), why)
 
     def _fight_over(self):

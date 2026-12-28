@@ -709,6 +709,8 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
             return self._run_errand(now)
         if self.team and self.leader is not self:
             self.following = self.leader.me.id if self.leader.me and self.leader.net.entered else None
+        elif self.team:
+            self.following = None       # it leads: following a person ends with their next order
         self._wait_for_person(now)
         if self.helping and self.helping["joined"]:
             if self.task and self._on_task(now):

@@ -41,6 +41,24 @@ class Waiting(unittest.TestCase):
         self.assertTrue(leader(trip=NS(going=True, person=None))._gather(100))
 
 
+class NewOrders(unittest.TestCase):
+    def test_an_order_ends_following(self):
+        """"follow me" and then "take a break in town": the leader once stayed with the person forever."""
+        p = leader(order={"kind": "rest", "zone": None, "who": 50, "until": time.monotonic() + 99})
+        p.me.entities, p.me.event, p.me.dead, p.me.status = {50: Entity(50, 50, player=True)}, None, False, 0
+        p.following, p.falls, p.target, p.pull, p.flight = 50, 0, None, None, None
+        p.leaving_since = p.breath_until = p.busy_until = p.plan_until = p.next_map = 0.0
+        p.plan, p.dead_since, p.nav, went = "hunt", None, None, []
+        yes, no = (lambda *a, **k: True), (lambda *a, **k: False)
+        for name in ("_watch_people", "_in_danger", "_tidy", "_cast", "_alone", "_party_target", "_rest", "_raise_need", "_pool", "_forget_roles", "_pull_for_person",
+                     "_change_jobs", "_shop", "_do_step", "_gather", "_look_at_map", "_waits_for_escort", "_lead_trip", "_escort", "_wait_for_person", "_wander"):
+            setattr(p, name, no)
+        p.asked_to_vote, p._equip, p.crew.leader = None, yes, p
+        p._travel = lambda slug, goal=None: went.append(slug)
+        type(p)._act(p, 100.0, 0.4)
+        self.assertEqual(went, ["windurst_woods"])
+
+
 class Mages(unittest.TestCase):
     def test_only_stands_back_behind_someone(self):
         p, mob = leader(), Entity(900, 900, pos=(3.0, 0, 0))

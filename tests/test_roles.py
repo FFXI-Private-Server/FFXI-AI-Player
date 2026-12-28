@@ -218,6 +218,13 @@ class Pulling(unittest.TestCase):
             p._hears_roles(self.now, 4, "Kbtaru", "ready")
         self.assertTrue(self.waits(self.thief, 1))
 
+    def test_ready_calls_off_town(self):
+        self.tank.crew.order = {"kind": "rest", "who": 50, "until": self.now + 99, "zone": None}
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "ready")
+        self.assertEqual(self.tank.crew.order["kind"], "follow")
+        self.assertTrue(self.waits(self.thief, 1))
+
     def test_chased(self):
         self.monk._hears_roles(self.now, 0, "Kbtaru", "Help! I'm being chased by Bee at: (G-7)!")
         self.assertEqual(self.monk.foe_on, {900: 50})

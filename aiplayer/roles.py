@@ -104,6 +104,7 @@ class Roles:
     person_at = (None, 0.0)             # where the person stood, since when
     next_pull = 0.0
     rest_until = 0.0                    # a person said to rest: until everyone is healed, or this time
+    ready_until = 0.0                   # a person said they are ready: no need to wait until they stand still
     wanted = None                       # the kind of monster a person asked for
 
     def _roles(self):
@@ -174,7 +175,7 @@ class Roles:
             return False
         if self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:
             self.person_at = (here.pos, now)
-        if now < self.rest_until or now - self.person_at[1] < STANDS_STILL or now < self.next_pull or now < self.busy_until or self._puller() is not self:
+        if now < self.rest_until or now - self.person_at[1] < STANDS_STILL and now > self.ready_until or now < self.next_pull or now < self.busy_until or self._puller() is not self:
             return False
         if self._foes(now) or not self._ready_for_more():
             return False
@@ -190,7 +191,7 @@ class Roles:
                     self._say_to_party(now, f"There is no {self.wanted} close by that we can take. You'll pull something else.", (self.wanted,), fallback=f"no {self.wanted} here we can take, pulling something else", urgency=0)
                     self.wanted, self.next_pull = None, 0.0
             return now < self.busy_until
-        self.wanted = None
+        self.wanted, self.ready_until = None, 0.0
         self._fetch(now, mob)
         return True
 
@@ -329,7 +330,8 @@ class Roles:
             words = (f"{self._roles_said()}.", tuple(n for n in self._roles().values() if n))
         elif order[0] == "pull":
             self.wanted, self.rest_until = order[1], 0.0
-            self.no_pull, self.person_at, self.next_pull = False, (self.person_at[0], now - STANDS_STILL), 0.0
+            self._not_to_town(now)
+            self.no_pull, self.ready_until, self.next_pull = False, now + 30, 0.0
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
             words = (f"OK, {who} pulls{' a ' + order[1] if order[1] else ''} now.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))
@@ -345,19 +347,23 @@ class Roles:
             self._tell(now, sender, *words, channel)
         return True
 
+    def _not_to_town(self, now):
+        """The leader: a trip to town that a person sent the party on is off, it stays with them."""
+        crew = self.crew
+        if self.team and self.leader is self and crew.order and crew.order["kind"] == "rest" and crew.order.get("who"):
+            crew.order = dict(crew.order, kind="follow", until=now + 3600)
+            crew.trip = None
+            self.path, self.exit = [], None
+
     def _told_to_rest(self, now, channel, sender, text, what):
         """Kneel and heal right here, or get up again."""
         log.info("%s says: %s", sender, what)
         self.rest_until = now + REST_TIME if what == "rest" else 0.0
         if what == "up":
-            self.person_at = (self.person_at[0], now - STANDS_STILL)
+            self.ready_until = now + 30
         elif self.pull and self.pull["stage"] == "go":
             self._pull_over(now, f"{sender} wants to rest")
-        crew = self.crew
-        if self.team and self.leader is self and crew.order and crew.order["kind"] == "rest" and crew.order.get("who"):
-            crew.order = dict(crew.order, kind="follow", until=now + 3600)      # they never meant town
-            crew.trip = None
-            self.path, self.exit = [], None
+        self._not_to_town(now)          # they never meant that
         if self._speaks_first(text):
             self.talking_to[sender] = now
             words = ("OK, resting here until everyone is healed.", ("rest",)) if what == "rest" else ("OK, we're up again.", ("up",))

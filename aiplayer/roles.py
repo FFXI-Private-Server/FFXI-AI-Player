@@ -8,7 +8,7 @@ import random
 import re
 
 from .names import mentions
-from .nav import distance
+from .nav import apart, distance
 
 log = logging.getLogger("roles")
 
@@ -166,7 +166,7 @@ class Roles:
         if not people or self.no_pull or self.pull or not self.nav_zone or self.path or (order and order["kind"] in ("stay", "rest", "hunt")) or (self.task and self.task["kind"] != "hunt"):
             return False
         here = next((me.entities[m.id] for m in people if m.id in me.entities), None)
-        if not here or distance(here.pos, me.pos) > 25 or not self.world.monsters(self.nav_zone):
+        if not here or apart(here.pos, me.pos) > 25 or not self.world.monsters(self.nav_zone):
             self.person_at = (None, now)
             return False
         if self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:

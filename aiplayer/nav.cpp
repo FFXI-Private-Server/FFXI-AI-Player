@@ -3,6 +3,7 @@
 #include <DetourCommon.h>
 #include <DetourNavMesh.h>
 #include <DetourNavMeshQuery.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -176,6 +177,22 @@ extern "C"
             return 0;
         }
         toGame(b, out);
+        return 1;
+    }
+
+    // Is there ground exactly here, at most `reach` higher or lower? Gives its height.
+    int nav_floor(void* h, const float* at, float reach, float* y)
+    {
+        auto*       n = static_cast<Nav*>(h);
+        const float p[3] = { at[0], -at[1], -at[2] }, box[3] = { 0.1f, reach, 0.1f };
+        float       a[3], height = 0;
+        dtPolyRef   ref = 0;
+        n->query.findNearestPoly(p, box, &n->filter, &ref, a);
+        if (!ref || dtVdist2DSqr(p, a) > 0.01f || dtStatusFailed(n->query.getPolyHeight(ref, a, &height)) || std::fabs(height - p[1]) > reach)
+        {
+            return 0;
+        }
+        *y = -height;
         return 1;
     }
 

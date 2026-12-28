@@ -17,12 +17,13 @@ from .atlas import grid
 from .intent import GO_THERE, WHAT_IF, WHERE, about_others, place, places, question, gil_order, really_others
 from .jobs import OFFER_LASTS, Jobs, asks_jobs, job_pick
 from .names import mentions
-from .nav import distance
+from .nav import apart, distance
 from .net import TRADE_CANCEL, Connection, Lobby
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
 from .company import BRING, Company
 from .danger import BREATHER, Danger
 from .goals import Goals, activity_order
+from .drops import Dropping
 from .roles import Roles
 from .shopping import Shopping
 from .state import State
@@ -55,7 +56,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
+class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
@@ -663,6 +664,7 @@ class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goa
         self.dead_since = None
         if self.falls and self.team and self.leader.me and self.leader.me.zone == me.zone and distance(self.leader.me.pos, me.pos) < 30:
             self.falls = 0
+        self._watch_people(now)
         if self.pull and self._pull_step(now, dt):
             return
         if self._in_danger(now, dt):
@@ -823,7 +825,7 @@ class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goa
             return self._fight_over()
         if self._cast(now):
             return
-        away = distance(me.pos, mob.pos)
+        away = apart(me.pos, mob.pos)
         if away > 40:
             return self._fight_over()
         if me.status == HEALING:
@@ -1128,9 +1130,9 @@ class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goa
         me = self.me
         leader = me.entities.get(self.following)
         if leader:
-            if distance(leader.pos, me.pos) > 6:
-                route = self.nav.path(me.pos, leader.pos)
-                if not route and distance(leader.pos, me.pos) > 10:
+            if apart(leader.pos, me.pos) > 6:
+                route = self._way_after(leader.pos)
+                if not route and apart(leader.pos, me.pos) > 10:
                     return True         # no way there: wait, rather than walk through a wall
                 self.path = route[1:-1]
                 # Aim a few steps short, so it doesn't stand inside them
@@ -1141,7 +1143,7 @@ class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goa
             if boss.in_mog_house:
                 return True
             if boss.zone == me.zone:
-                if distance(boss.pos, me.pos) > 6 and now > self.no_way_until and not self._go(boss.pos):
+                if apart(boss.pos, me.pos) > 6 and now > self.no_way_until and not self._go(boss.pos):
                     self._travel(self.nav_zone, boss.pos)      # it is in a part of the zone that this one doesn't connect to
                 return True
             if boss.zone in self.world.slugs:
@@ -1151,10 +1153,11 @@ class Player(Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goa
         if member and member.zone and member.zone != me.zone and member.zone in self.world.slugs:
             self._travel(self.world.slugs[member.zone])
             return True
-        if member and member.pos and distance(member.pos, me.pos) > 6 and now > self.no_way_until:
+        if member and member.pos and apart(member.pos, me.pos) > 6 and now > self.no_way_until:
             # In this zone but out of sight
             self.chasing = member.pos
-            if not self._go(member.pos):
+            self.path = self._way_after(member.pos)[1:]
+            if not self.path and not self._go(member.pos):
                 self._travel(self.nav_zone, member.pos)
         if not member:
             self.following = None

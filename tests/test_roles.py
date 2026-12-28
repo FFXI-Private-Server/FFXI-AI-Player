@@ -159,6 +159,15 @@ class Pulling(unittest.TestCase):
         self.monk.me.entities[1].status = ENGAGED
         self.assertFalse(self.monk._hold(self.now, self.mob))
 
+    def test_only_the_tank_goes_to_meet_it(self):
+        self.assertTrue(self.waits(self.thief, 9))
+        self.thief.pull.update(stage="back", since=self.now)
+        self.mob.pos = (8.0, 0.0, 0.0)
+        self.assertFalse(self.tank._hold(self.now, self.mob))
+        self.assertTrue(self.monk._hold(self.now, self.mob))
+        self.monk.me.entities[1].status = ENGAGED
+        self.assertFalse(self.monk._hold(self.now, self.mob))
+
     def test_help_the_puller_when_it_goes_wrong(self):
         self.assertTrue(self.waits(self.thief, 9))
         self.thief.me.hpp = 20

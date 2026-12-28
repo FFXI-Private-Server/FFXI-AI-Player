@@ -283,10 +283,11 @@ class Roles:
         victim = self.foe_on.get(mob.id)
         if victim and victim != p.me.id and mob.id in self.foes:
             return False                # it went for someone else
-        if pull["stage"] != "there":
-            return distance(mob.pos, self.me.pos) > CAMP or pull["stage"] == "go"
+        there = pull["stage"] == "there"
+        if not there and (pull["stage"] == "go" or distance(mob.pos, self.me.pos) > CAMP):
+            return True
         tank = self._roles()["tank"]
-        if tank in (None, self.name, p.name) or now - pull["since"] > TANK_FIRST:
+        if tank in (None, self.name, p.name) or there and now - pull["since"] > TANK_FIRST:
             return False
         e = next((e for m in self.me.party_others if m.name == tank and (e := self.me.entities.get(m.id))), None)
         return bool(e and e.hpp > 0 and e.status != ENGAGED and distance(e.pos, mob.pos) < 25)

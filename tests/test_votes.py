@@ -1,0 +1,132 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from aiplayer.shopping import Shopping, decide
+from aiplayer.atlas import Atlas, grid
+from aiplayer.intent import INTENTS, WHERE, place, question
+from aiplayer.party import NEEDS_PARTY, Crew, answer_invite
+
+
+class Votes(unittest.TestCase):
+    def test_majority_wins_even_against_the_leader(self):
+        self.assertTrue(decide(dict(L=False, a=True, b=True), "L"))
+        self.assertFalse(decide(dict(L=True, a=False, b=False), "L"))
+
+    def test_the_leader_breaks_a_tie(self):
+        self.assertTrue(decide(dict(L=True, a=True, b=False, c=False), "L"))
+        self.assertFalse(decide(dict(L=False, a=True, b=True, c=False), "L"))
+
+
+class Asking(unittest.TestCase):
+    """Everyone is asked in turn, and the leader last."""
+    class P(Shopping):
+        def __init__(self, name, free=True):
+            self.name, self.asked_to_vote, self.is_free, self.boss = name, None, free, None
+        free = property(lambda self: self.is_free)
+        leader = property(lambda self: self.boss)
+
+    def test_one_at_a_time_and_leader_last(self):
+        players = [self.P("L"), self.P("a"), self.P("b"), self.P("away", free=False)]
+        for p in players:
+            p.boss = players[0]
+        trip = type("T", (), dict(votes={}, voters=0, to_ask=[], next_at=0))()
+        players[1]._open_vote(0, trip, players)
+        order = []
+        for _ in range(5):
+            asked = [p for p in players if p.asked_to_vote]
+            self.assertLessEqual(len(asked), 1)
+            for p in asked:
+                order.append(p.name)
+                p.asked_to_vote = None
+                p._next_voter(0, trip, 3)
+        self.assertEqual(sorted(order), ["L", "a", "b"])
+        self.assertEqual(order[-1], "L")
+        self.assertEqual(trip.voters, 3)
+
+
+class Parties(unittest.TestCase):
+    AI, CREW = ["AIbert", "AIlana", "AIdric"], ["AIbert", "AIlana"]
+
+    def ask(self, name="Bob", kind=0, in_party=False, helping=None, near=True):
+        return answer_invite(kind, name, self.AI, self.CREW, in_party, helping, near)[0]
+
+    def test_invites(self):
+        self.assertTrue(self.ask())
+        self.assertTrue(self.ask("AIbert", near=False))
+        self.assertFalse(self.ask(near=False))
+        self.assertFalse(self.ask(in_party=True))
+        self.assertFalse(self.ask(helping="Alice"))
+
+    def test_never_an_alliance_or_another_group(self):
+        self.assertFalse(self.ask(kind=5))
+        self.assertFalse(self.ask("AIbert", kind=5))
+        self.assertFalse(self.ask("AIdric"))
+
+    def test_six_at_most(self):
+        players = [type("P", (), dict(name=str(i)))() for i in range(7)]
+        Crew(players[:6])
+        with self.assertRaises(ValueError):
+            Crew(players)
+
+    def test_zones_apart(self):
+        atlas = object.__new__(Atlas)
+        atlas.slugs = {i: c for i, c in enumerate("abcdef")}
+        atlas.next_to = dict(a="b", b="ac", c="bd", d="ce", e="d")
+        self.assertEqual([atlas.apart(0, n) for n in range(6)], [0, 1, 2, 3, 4, None])
+
+
+class Wanting(unittest.TestCase):
+    """4608 is the Cure scroll a white mage starts with, 4609 the one in shops."""
+    SHOPS = dict(sold={4609: 67}, scrolls={4608: 1, 4609: 1}, spells={1: dict(name="cure", kind="heal", jobs={3: 1, 5: 3})}, gear={}, names={4609: "Scroll of Cure"})
+
+    def wants(self, job, level, bag=(), spells=(), known=True):
+        p = type("P", (Shopping,), {"_usable": lambda self, item: None})()
+        p.shops = self.SHOPS
+        p.me = type("M", (), dict(job=job, level=level, items=dict(enumerate(bag)), spells=set(spells), spells_known=known))()
+        return [item for _, item, _ in p._wants()]
+
+    def test_a_new_white_mage_has_cure(self):
+        self.assertEqual(self.wants(3, 1, bag=[4608]), [])      # still in the bag
+        self.assertEqual(self.wants(3, 1, spells=[1]), [])      # learned
+        self.assertEqual(self.wants(3, 1, known=False), [])     # list not here yet
+
+    def test_a_red_mage_needs_it_from_level_3(self):
+        self.assertEqual(self.wants(5, 2), [])
+        self.assertEqual(self.wants(5, 3), [4609])
+
+
+class Positions(unittest.TestCase):
+    def test_known_places(self):
+        for zone, pos, square in ((102, (332, 24, -148), "(J-9)"), (108, (134, 24, 134), "(I-7)"), (117, (266, 40, 254), "(J-6)"),
+                                  (100, (-720, -61, 600), "(E-4)"), (106, (448, -4, 730), "(K-6)"), (241, (62, -4, 240), "(J-3)")):
+            self.assertEqual(grid(zone, pos), square)
+        self.assertIsNone(grid(9999, (0, 0, 0)))
+
+    def test_asking_for_it(self):
+        for text in ("where are you pos?", "what is your pos", "<pos>", "where are you?", "where r u", "wya", "whats your location", "where you at"):
+            self.assertTrue(WHERE.search(text), text)
+        for text in ("where are you going?", "where are you from", "that is possible", "where can i buy a sword", "what level are you"):
+            self.assertFalse(WHERE.search(text), text)
+
+
+class Understanding(unittest.TestCase):
+    def test_places(self):
+        zones = ["East Ronfaure", "La Theine Plateau", "Valkurm Dunes"]
+        self.assertEqual(place("shouldnt you go to la theine?", zones), "La Theine Plateau")
+        self.assertEqual(place("the DUNES are better", zones), "Valkurm Dunes")
+        self.assertIsNone(place("go to jeuno", zones))
+
+    def test_looking_for_a_party(self):
+        self.assertTrue(NEEDS_PARTY.search("lfg need whm"))
+        self.assertFalse(NEEDS_PARTY.search("how is the party going"))
+
+    def test_question_ends_with_what_was_said(self):
+        _, messages, schema = question("hello", None, ["East Ronfaure"])
+        self.assertEqual(messages[-1], {"role": "user", "content": "hello"})
+        self.assertEqual(schema["properties"]["wants"]["enum"], list(INTENTS))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,63 @@
+"""The talking and deciding, done by a free model running on this machine through Ollama.
+
+The model only ever returns a line of chat and a choice from a short list. It has no way to send
+anything to the game itself.
+"""
+import itertools
+import json
+import logging
+import queue
+import re
+import threading
+import urllib.request
+
+log = logging.getLogger("brain")
+
+
+def clean(line, name, limit=110):
+    """Makes the model's text safe for the game's chat: one plain line that can't be a command."""
+    line = re.sub(r"\*[^*]*\*", "", str(line or ""))
+    line = line.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "..."}))
+    line = "".join(c if 32 <= ord(c) < 127 else " " for c in line)
+    line = re.sub(rf"^\s*(\[?{re.escape(name)}\]?\s*:|[\[{{]{re.escape(name)}[\]}}]:?)\s*", "", line)
+    line = re.sub(r"\s+", " ", line).strip(' "')
+    line = line.lstrip("!/@#$%^&*.<>|\\ ")
+    if len(line) > limit:
+        cut = line[:limit]
+        end = max(cut.rfind(c) for c in ".!?")
+        line = cut[:end + 1] if end > 30 else cut.rsplit(" ", 1)[0]
+    return line
+
+
+class Brain:
+    def __init__(self, url, model):
+        self.url, self.model = url.rstrip("/"), model
+        self.jobs, self.count = queue.PriorityQueue(maxsize=60), itertools.count()
+        threading.Thread(target=self._work, daemon=True, name="brain").start()
+
+    def ask(self, done, tag, system, messages, schema, urgency=0, temperature=0.8):
+        """Queues a question (people first: 0 chat, 1 party votes, 2 own plans); the answer turns up in the queue `done` as (tag, answer or None)."""
+        try:
+            self.jobs.put_nowait((urgency, next(self.count), done, tag, system, messages, schema, temperature))
+            return True
+        except queue.Full:
+            log.warning("too many questions waiting; skipped one")
+            return False
+
+    def _work(self):
+        while True:
+            _, _, done, tag, system, messages, schema, temperature = self.jobs.get()
+            try:
+                answer = self.query(system, messages, schema, temperature)
+            except Exception as e:
+                log.warning("the model didn't answer: %s", e)
+                answer = None
+            done.put((tag, answer))
+
+    def query(self, system, messages, schema, temperature=0.8):
+        body = {"model": self.model, "stream": False, "format": schema, "keep_alive": "30m",
+                "options": {"temperature": temperature, "num_ctx": 4096, "num_predict": 160},
+                "messages": [{"role": "system", "content": system}] + messages}
+        request = urllib.request.Request(self.url + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            return json.loads(json.load(reply)["message"]["content"])

@@ -1,0 +1,15 @@
+[Unit]
+Description=FFXI Online AI players
+After=xi_map.service xi_connect.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/ffxi/aiplayer
+ExecStart=%h/ffxi/aiplayer/.venv/bin/python main.py
+Restart=always
+RestartSec=30
+# They finish their fights, and logging out takes half a minute
+TimeoutStopSec=140
+
+[Install]
+WantedBy=default.target

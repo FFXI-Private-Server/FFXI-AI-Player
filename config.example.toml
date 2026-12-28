@@ -1,0 +1,39 @@
+# The AI players. setup.py copies this to config.toml and adds a [[players]] part for each one.
+host = "127.0.0.1"
+server_dir = "@SERVER@"        # the game server's folder: packet tables, navmeshes and zone data
+comment = "AI player (run by the server). I can chat and join parties, but I can't trade."
+
+ollama_url = "http://127.0.0.1:11434"
+model = "llama3.1:latest"
+
+wait_for_raise = 30            # seconds before going back to the home point
+accept_party = true            # invites from people
+party = true                   # each group plays together as one party, six at most
+max_zones_apart = 3            # they don't join, or stay with, people further away than this
+goal_level = 25                # when everyone in a party has reached it, they go back to town
+
+# One group per city. The leader picks the monsters and breaks ties; the others follow and help.
+# hunting: up to this level (the lowest in the party), hunt here. zones: where they live and hunt.
+# visits: other places they will walk to when they join a person there.
+[[groups]]
+city = "San d'Oria"
+leader = "AIbert"
+home = "southern_san_doria"
+hunting = [[6, "west_ronfaure"], [13, "la_theine_plateau"], [75, "valkurm_dunes"]]
+zones = ["southern_san_doria", "northern_san_doria", "port_san_doria", "west_ronfaure", "east_ronfaure", "la_theine_plateau", "valkurm_dunes"]
+visits = ["konschtat_highlands", "north_gustaberg", "south_gustaberg"]
+
+[[groups]]
+city = "Bastok"
+leader = "AIdric"
+home = "bastok_mines"
+hunting = [[6, "south_gustaberg"], [13, "konschtat_highlands"], [75, "valkurm_dunes"]]
+zones = ["bastok_mines", "bastok_markets", "port_bastok", "south_gustaberg", "north_gustaberg", "konschtat_highlands", "valkurm_dunes"]
+visits = ["la_theine_plateau", "west_ronfaure", "east_ronfaure"]
+
+[[groups]]
+city = "Windurst"
+leader = "AInara"
+home = "windurst_woods"
+hunting = [[6, "east_sarutabaruta"], [13, "tahrongi_canyon"], [75, "buburimu_peninsula"]]
+zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]

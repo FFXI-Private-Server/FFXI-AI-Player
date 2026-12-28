@@ -1,0 +1,275 @@
+"""Who plays with whom, and what the party does when a person asks for something.
+
+The AI players normally form one party. A person comes first: when one needs a party, an AI player
+leaves the others to help and returns when that is over. Alone, it flags itself as looking for a
+party and hunts by itself until someone invites it.
+
+When a person tells one of them what the party should do, it passes that on, everyone votes, the
+leader breaks a tie, and the person hears the outcome.
+"""
+import logging
+import random
+import re
+import struct
+import time
+
+from .brain import clean
+
+log = logging.getLogger("party")
+SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
+WAIT_FOR_INVITE = 300
+ORDER_TIME = {"hunt": 45 * 60, "rest": 10 * 60}
+NEEDS_PARTY = re.compile(r"\b(lfg|lfp|lfm|(looking for|need|want|anyone for|any) (an? |some |more )?(party|group|members?|healer|tank|help|whm|war|mnk|blm|rdm|thf)|"
+                         r"(want|wanna) (to )?party)\b", re.I)
+JOB_WORDS = {1: r"war|warrior|tank", 2: r"mnk|monk", 3: r"whm|white mage|healer|heals?", 4: r"blm|black mage|nuker", 5: r"rdm|red mage", 6: r"thf|thief"}
+
+
+PARTY_SIZE = 6
+
+
+def answer_invite(kind, name, ai_names, crew_names, in_party, helping, near, open_to_people=True):
+    """(accept, reason for declining). Parties of up to six only, never alliances, and only with whoever is nearby."""
+    if kind != 0:
+        return False, "alliance"
+    if in_party:
+        return False, "in a party"
+    if name in ai_names:
+        return name in crew_names and not helping, "not my group"
+    if helping and helping != name:
+        return False, "helping someone else"
+    if not open_to_people:
+        return False, "not allowed"
+    return near or helping == name, "too far"
+
+
+class Crew:
+    """The AI players as a group, and everything they have agreed on."""
+
+    def __init__(self, players, first_leader=None):
+        if len(players) > PARTY_SIZE:
+            raise ValueError(f"A group can have {PARTY_SIZE} players at most, not {len(players)}: {', '.join(p.name for p in players)}")
+        self.players, self.first_leader = players, first_leader
+        self.trip = None                # the open question or shopping trip
+        self.goal = None                # (player, item) they are saving for
+        self.order = None               # {"kind", "zone", "until"}: what a person talked them into
+        self.wins, self.waiting_since = 0, None
+        self.next_trip = self.next_saving = self.next_chat = self.next_reaction = 0.0
+        self.offered = {}               # people who were offered help -> when
+        for p in players:
+            p.crew = self
+
+    @property
+    def leader(self):
+        """Whoever the server says leads; before there is a party, the one from the config."""
+        free = [p for p in self.players if p.free]
+        leading = [p for p in free if len(p.me.party) > 1 and p.me.id in p.me.party and p.me.party[p.me.id].leader]
+        if leading:
+            return max(leading, key=lambda p: len(p.me.party))
+        if self.first_leader in free or not free:
+            return self.first_leader or self.players[0]
+        return free[0]
+
+
+class Partying:
+    """The part of Player that joins, leaves and speaks for a party."""
+
+    crew = None
+    helping = None                      # {"name", "since", "joined", "alone"}: the person it plays with
+    seeking = False
+    unpartied_since = apart_since = None
+    leave_at = report = offer = far_since = None
+
+    @property
+    def free(self):
+        """Online and not off helping a person."""
+        return bool(self.me and self.net.entered and not self.net.closed and not self.helping)
+
+    @property
+    def team(self):
+        """The AI players it plays with, or nobody while it helps a person."""
+        return self.crew.players if len(self.crew.players) > 1 and not self.helping else []
+
+    @property
+    def leader(self):
+        return self.crew.leader
+
+    # ---- people first ----
+
+    def _help(self, now, name):
+        """Leaves the AI party for a person."""
+        if self.helping and self.helping["name"] == name:
+            if not self.me.party_others:
+                self.helping["since"] = now
+            return
+        if self.helping:
+            return self._tell(now, name, f"I'm already playing with {self.helping['name']}, but the others may be free.", (self.helping["name"],))
+        if not self._is_near(name):
+            here = self._where()
+            return self._tell(now, name, f"You're too far away for me to join you. I'm in {here}: come closer and ask again.", (here, "far"))
+        if self.me.party_others:
+            self._say_to_party(now, f"{name} needs a party, so I'm leaving to help them. Carry on without me, I'll be back.", (name,), urgency=0)
+            self.leave_at = now + 6
+        self.helping = {"name": name, "since": now, "joined": False, "alone": None}
+        self._remember(f"went to help {name}")
+        self._tell(now, name, "I'm free to join you now. Send me a party invite.", ("invite",))
+
+    def _too_far(self, zone):
+        """More than a few zones away, or somewhere it can't walk to."""
+        steps = self.c["atlas"].apart(self.me.zone, zone) if zone else None
+        return steps is None or steps > self.c.get("max_zones_apart", 3)
+
+    def _is_near(self, name):
+        """In sight, or in a zone it can walk to that is not too many zones away."""
+        if any(e.player and e.name == name for e in self.me.entities.values()):
+            return True
+        zone = self.c["whereabouts"].zone(name)
+        return zone in self.world.slugs and not self._too_far(zone)
+
+    def _keep_company(self, now):
+        """Each tick: leave when it is time to, notice when helping is over, set the looking-for-party flag."""
+        me = self.me
+        if self.leave_at and now > self.leave_at:
+            self.leave_at = None
+            if me.party_others:
+                self.send(0x06F, bytes(4))
+        people = [m for m in me.party_others if m.name and m.name not in self.c["ai_names"]]
+        if self.helping and not self.leave_at:
+            h = self.helping
+            if h["joined"]:
+                # Zone 0 means the same zone as this one
+                gone = bool(people) and all(m.zone and m.zone != me.zone and self._too_far(m.zone) for m in people)
+                self.far_since = (self.far_since or now) if gone else None
+                if gone and now - self.far_since > 60:
+                    self.far_since = None
+                    self._say_to_party(now, "You are too many zones away for me now, so I'm leaving the party and going back to my group. It was fun!", (), urgency=0)
+                    self.leave_at = now + 6
+                    h["alone"] = now
+                h["alone"] = None if people else h["alone"] or now
+                if h["alone"] and now - h["alone"] > 20:
+                    log.info("done helping %s", h["name"])
+                    if me.party_others:
+                        self.send(0x06F, bytes(4))
+                    self.helping = self.following = None
+            elif now - h["since"] > WAIT_FOR_INVITE:
+                self._tell(now, h["name"], "I didn't get an invite, so I'm going back to my group. Tell me if you still want me to come.")
+                self.helping = self.following = None
+        if self.team and me.party_others and self.leader is not self and self.leader.me and self.leader.me.id not in me.party:
+            # Two half parties: the smaller one breaks up, and the leader invites its members
+            self.apart_since = self.apart_since or now
+            if now - self.apart_since > 20:
+                self.send(0x06F, bytes(4))
+                self.apart_since = None
+        else:
+            self.apart_since = None
+        self.unpartied_since = None if me.party_others else self.unpartied_since or now
+        seeking = bool(self.unpartied_since and now - self.unpartied_since > 20)
+        if seeking != self.seeking:
+            self.seeking = seeking
+            self.send(0x0DC, struct.pack("<B11xB3x", 1, 1 if seeking else 2))
+            if seeking:
+                log.info("looking for a party")
+
+    def _wait_for_person(self, now):
+        """While waiting for the invite: stay near the person if they are around."""
+        if self.helping and not self.helping["joined"]:
+            who = next((e for e in self.me.entities.values() if e.player and e.name == self.helping["name"]), None)
+            self.following = who.id if who else None
+
+    def _offer_help(self, now, name, text):
+        """Someone nearby is looking for a party: one suitable AI player offers to join."""
+        crew = self.crew
+        if now - crew.offered.get(name, -999) < 300:
+            return
+        free = [p for p in crew.players if p.free]
+        if not free:
+            return
+        crew.offered[name] = now
+        wanted = [p for p in free if re.search(rf"\b({JOB_WORDS.get(p.me.job, '-')})\b", text, re.I)]
+        followers = [p for p in free if p is not crew.leader]
+        random.choice(wanted or followers or free).offer = (name, text)
+
+    # ---- passing on what a person wants ----
+
+    def _pass_idea_on(self, now, idea, zone, person, channel):
+        """Puts a person's idea to the vote. Returns what has to be said to them, and the words that must be in it."""
+        crew, leader = self.crew, self.leader
+        slug = next((s for s in self._hunting_zones() if self.world.title(s) == zone), None)
+        if idea == "hunt" and not slug:
+            return "I can only ask the party to hunt in " + ", ".join(self.world.title(s) for s in self._hunting_zones()) + ".", None
+        if idea == "hunt" and slug == self.nav_zone and not crew.trip:
+            return f"That's where we are now: {zone}. Come and say hello!", (zone,)
+        if crew.trip:
+            return "We're in the middle of another decision or trip right now. Ask me again in a few minutes.", None
+        what = {"hunt": f"go and hunt in {zone}", "shop": "go shopping in town", "rest": "take a break in town", "level": "go back to leveling"}[idea]
+        crew.trip = trip = self.new_question(now, f"{person} suggests that we {what}.")
+        trip.idea, trip.zone, trip.person, trip.channel, trip.what = idea, slug, person, channel, what
+        trip.votes, trip.voters = {}, 0
+        self._say_to_party(now, f"{person} says we should {what}. Let's vote on it.", (person,), urgency=0)
+        self._open_vote(now, trip, self._team())
+        log.info("passed on to the party: %s", trip.reason)
+        if leader is self:
+            return f"I'm the party leader. I'm asking the others now whether we should {what}, and we'll vote.", ("leader", "vote")
+        return f"I passed that on to {leader.name}, our party leader. The party will vote on whether to {what}.", (leader.name, "leader")
+
+    def _idea_facts(self, trip):
+        """What a voter should know about a person's idea."""
+        if trip.idea == "hunt":
+            low, high = self.world.levels(trip.zone)
+            level = self._team_level()
+            judged = ("far too strong for you, and you would probably all die" if low > level + 4 else "a hard but fair challenge" if low > level + 1
+                      else "too weak to teach you much" if high < level - 2 else "about right for you")
+            return f"Monsters in {self.world.title(trip.zone)} are level {low} to {high}, and your party is level {level}: {judged}."
+        return {"shop": "You would sell loot and buy what you need.", "rest": "It would last ten minutes.", "level": "That is the party's main goal."}[trip.idea]
+
+    def _settle_idea(self, now, trip, agreed, count, tie):
+        """The leader, after the vote."""
+        crew = self.crew
+        crew.trip = None
+        if agreed:
+            if trip.idea == "shop":
+                crew.trip = trip
+                trip.idea, trip.going = None, True
+            elif trip.idea == "level":
+                crew.order = crew.goal = None
+            else:
+                crew.order = {"kind": trip.idea, "zone": trip.zone, "until": now + ORDER_TIME[trip.idea]}
+            self.path, self.exit = [], None
+        decision = f"we will {trip.what}" if agreed else f"we will not {trip.what} now"
+        self._say_to_party(now, f"{'It was a tie, so I decide as leader: ' if tie else 'The vote is in: '}{decision}.", fallback=f"OK, {decision}.")
+        sides = [" and ".join(filter(None, [", ".join(names[:-1]), *names[-1:]])) for names in ([n for n, v in trip.votes.items() if v], [n for n, v in trip.votes.items() if not v])]
+        if all(sides):
+            decision += f". For: {sides[0]}. Against: {sides[1]}"
+        messenger = next((p for p in self.team if p.name == trip.asker), self)
+        messenger.report = (trip.person, trip.channel, f"The party voted {count}{f' and {self.name} as leader broke the tie' if tie else ''}: {decision}.", (count,))
+        log.info("on %s's idea: %s (%s)", trip.person, decision, count)
+
+    # ---- talking to a person ----
+
+    def _tell(self, now, person, meaning, must=(), channel=TELL):
+        """Tells a person something in the model's words, or plainly if those lose the point (always when `must` is None)."""
+        asked = must is not None and self.brain.ask(self.answers, ("person line", person, channel, meaning, must), self._persona(), [{"role": "user", "content":
+            f"(Tell {person} this in your own words, as one short line of chat: {meaning}" + (f" Keep these exactly: {', '.join(must)}." if must else "") + ")"}],
+            {"type": "object", "required": ["say"], "properties": {"say": {"type": "string"}}}, 0)
+        if not asked:
+            self.outbox.append((now, channel, person, meaning))
+
+    def _person_line(self, now, person, channel, meaning, must, answer):
+        words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
+        if len(words.split()) < 4 or not all(m.lower() in words.lower() for m in must):
+            words = meaning
+        if channel == PARTY and person not in [m.name for m in self.me.party_others]:
+            channel = TELL
+        self.outbox.append((now + 0.5, channel, person, words))
+
+    def _errands(self, now):
+        """Things the other AI players left for this one to do."""
+        if self.report:
+            (person, channel, meaning, must), self.report = self.report, None
+            self._tell(now, person, meaning, must, channel)
+        if self.offer:
+            (name, text), self.offer = self.offer, None
+            self.talk.append((now, name, TELL, text))
+            self._tell(now, name, f"I saw you're looking for a party. I'm a level {self.me.level} {self.job_name()}. Do you want me to join you?", (str(self.me.level),))
+
+    def _hunting_zones(self):
+        return [s for s in self.c["zones"] if self.world.monsters(s)]

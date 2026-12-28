@@ -1,0 +1,257 @@
+"""Turns the server's packets into what the character knows about itself and its surroundings."""
+import re
+import struct
+import time
+from dataclasses import dataclass, field
+
+U16, U32 = "<H", "<I"
+
+
+def u16(d, at):
+    return struct.unpack_from(U16, d, at)[0] if at + 2 <= len(d) else 0
+
+
+def u32(d, at):
+    return struct.unpack_from(U32, d, at)[0] if at + 4 <= len(d) else 0
+
+
+def text(d, start, end=None):
+    """Chat uses Shift-JIS plus auto-translate codes; keep the readable part."""
+    raw = d[start:end].split(b"\0")[0]
+    raw = re.sub(rb"\xfd.{4}\xfd", b"(phrase)", raw, flags=re.S)
+    return "".join(c for c in raw.decode("shift_jis", "ignore") if c.isprintable()).strip()
+
+
+def bits(d, at, count):
+    return int.from_bytes(d, "little") >> at & ((1 << count) - 1)
+
+
+@dataclass
+class Entity:
+    id: int
+    index: int
+    pos: tuple = (0.0, 0.0, 0.0)
+    hpp: int = 100
+    status: int = 0
+    claim: int = 0
+    target: int = 0
+    name: str = ""
+    player: bool = False
+    seen: float = 0.0
+
+
+@dataclass
+class Member:
+    id: int
+    index: int = 0
+    name: str = ""
+    zone: int = 0
+    leader: bool = False
+    hpp: int = 100
+
+
+@dataclass
+class State:
+    id: int
+    name: str
+    zone: int = 0
+    index: int = 0
+    pos: tuple = (0.0, 0.0, 0.0)
+    dir: int = 0
+    speed: float = 5.0
+    hp: int = 1
+    hpp: int = 100
+    mp: int = 0
+    mp_max: int = 0
+    tp: int = 0
+    job: int = 0
+    level: int = 0
+    exp: int = 0
+    exp_next: int = 0
+    status: int = 0
+    event: tuple | None = None  # (entity id, index, zone, event number)
+    zone_time: float = 0.0
+    entities: dict = field(default_factory=dict)
+    party: dict = field(default_factory=dict)
+    items: dict = field(default_factory=dict)  # inventory slot -> item id
+    spells: set = field(default_factory=set)
+    spells_known: bool = False          # the server has sent the list
+    worn: dict = field(default_factory=dict)    # equipment slot -> inventory slot
+    counts: dict = field(default_factory=dict)  # inventory slot -> how many
+    gil: int = 0
+    happenings: list = field(default_factory=list)  # (kind, details), emptied by the player each tick
+
+    @property
+    def dead(self):
+        return self.hpp == 0 or self.status == 3
+
+    @property
+    def mpp(self):
+        return 100 * self.mp // self.mp_max if self.mp_max else 100
+
+    @property
+    def party_others(self):
+        return [m for m in self.party.values() if m.id != self.id]
+
+    def note(self, kind, **details):
+        self.happenings.append((kind, details))
+
+    def handle(self, kind, d):
+        handler = getattr(self, f"_x{kind:03x}", None)
+        if handler:
+            handler(d)
+
+    def _x00a(self, d):
+        self.index, self.dir = u16(d, 8), d[0x0B]
+        self.pos = struct.unpack_from("<3f", d, 0x0C)
+        self.hpp, self.status = d[0x1E], d[0x1F]
+        self.zone, self.zone_time = u32(d, 0x30), time.monotonic()
+        self.entities.clear()
+        self.event = (self.id, self.index, u16(d, 0x62), u16(d, 0x64)) if u16(d, 0x62) or u16(d, 0x64) else None
+        self.note("zoned")
+
+    def _x00b(self, d):
+        self.note("left zone", state=d[4])
+
+    def _x05b(self, d):
+        if u32(d, 0x10) == self.id and d[0x16] in (0, 1, 3, 5, 6):
+            self.pos, self.dir = struct.unpack_from("<3f", d, 4), d[0x17]
+            self.note("moved by server")
+
+    def _event(self, d, index, number):
+        self.event = (u32(d, 4), u16(d, index), u16(d, number), u16(d, number + 2))
+
+    def _x032(self, d):
+        self._event(d, 8, 0x0A)
+
+    _x033 = _x032
+
+    def _x034(self, d):
+        self._event(d, 0x28, 0x2A)
+
+    def _entity(self, d, player):
+        key, flags = u32(d, 4), d[0x0A]
+        if key == self.id:
+            return
+        if flags & 0x20:
+            self.entities.pop(key, None)
+            return
+        e = self.entities.setdefault(key, Entity(key, u16(d, 8), player=player))
+        e.seen = time.monotonic()
+        if flags & 1:
+            e.pos = struct.unpack_from("<3f", d, 0x0C)
+            e.target = u32(d, 0x18) >> 17
+        if flags & 2:
+            e.claim = u32(d, 0x2C)
+        if flags & 4:
+            e.hpp, e.status = d[0x1E], d[0x1F]
+        if player and flags & 8:
+            e.name = text(d, 0x5A)
+
+    def _x00d(self, d):
+        self._entity(d, True)
+
+    def _x00e(self, d):
+        self._entity(d, False)
+
+    def _x017(self, d):
+        self.note("chat", channel=d[4], sender=text(d, 8, 0x17), text=text(d, 0x17))
+
+    def _x029(self, d):
+        self.note("message", actor=u32(d, 4), target=u32(d, 8), a=u32(d, 0x0C), b=u32(d, 0x10), number=u16(d, 0x18))
+
+    def _x02d(self, d):
+        self.note("message", actor=u32(d, 4), target=u32(d, 8), a=u32(d, 0x10), b=u32(d, 0x14), number=u16(d, 0x18))
+
+    def _x028(self, d):
+        actor, targets = bits(d, 40, 32), bits(d, 72, 6)
+        command = bits(d, 82, 4)
+        if targets:
+            self.note("action", actor=actor, command=command, target=bits(d, 150, 32))
+
+    def _x037(self, d):
+        if u32(d, 0x24) == self.id:
+            self.hpp, self.status = d[0x2A], d[0x30]
+
+    def _x061(self, d):
+        self.job, self.level, self.mp_max = d[0x0C], d[0x0D], u32(d, 8)
+        self.exp, self.exp_next = u16(d, 0x10), u16(d, 0x12)
+
+    def _x0df(self, d):
+        key, hpp = u32(d, 4), d[0x16]
+        if key == self.id:
+            self.hp, self.mp, self.tp, self.hpp = u32(d, 8), u32(d, 0x0C), u32(d, 0x10), hpp
+            if d[0x21]:
+                self.job, self.level = d[0x20], d[0x21]
+        elif key in self.party:
+            self.party[key].hpp = hpp
+
+    def _x0dd(self, d):
+        key = u32(d, 4)
+        if not key:
+            return
+        if key == self.id:
+            self.hp, self.mp, self.tp, self.hpp = u32(d, 8), u32(d, 0x0C), u32(d, 0x10), d[0x1D]
+        self.party[key] = Member(key, u16(d, 0x18), text(d, 0x28, 0x38), u16(d, 0x20), bool(u32(d, 0x14) & 4), d[0x1D])
+
+    def _x0c8(self, d):
+        """The full party list: forget anyone who isn't on it."""
+        listed = {}
+        for at in range(8, len(d) - 11, 12):
+            if u32(d, at):
+                listed[u32(d, at)] = (u16(d, at + 4), bool(d[at + 6] & 4), u16(d, at + 8))
+        self.party = {k: m for k, m in self.party.items() if k in listed}
+        for key, (index, leader, zone) in listed.items():
+            m = self.party.setdefault(key, Member(key))
+            m.index, m.leader, m.zone = index or m.index, leader, zone or m.zone
+
+    def _x0dc(self, d):
+        self.note("invite", id=u32(d, 4), party_kind=d[0x0B], name=text(d, 0x0C, 0x1C))
+
+    def _x021(self, d):
+        self.note("trade request", id=u32(d, 4), index=u16(d, 8))
+
+    def _x022(self, d):
+        self.note("trade state", id=u32(d, 4), state=u32(d, 8))
+
+    def _x023(self, d):
+        self.note("trade offer", count=u32(d, 4), item=u16(d, 0x0A))
+
+    def _item(self, item, container, slot, count):
+        if container != 0:
+            return
+        if slot == 0:
+            self.gil = count
+        elif item and count:
+            self.items[slot], self.counts[slot] = item, count
+        else:
+            self.items.pop(slot, None)
+            self.counts.pop(slot, None)
+
+    def _x01e(self, d):
+        slot, count = d[9], u32(d, 4)
+        if d[8] == 0:
+            self._item(self.items.get(slot, 0), 0, slot, count)
+
+    def _x03c(self, d):
+        stock = {}
+        for at in range(8, len(d) - 11, 12):
+            if u16(d, at + 4):
+                stock[u16(d, at + 4)] = (d[at + 6], u32(d, at))
+        self.note("shop list", stock=stock)
+
+    def _x01f(self, d):
+        self._item(u16(d, 8), d[0x0A], d[0x0B], u32(d, 4))
+
+    def _x020(self, d):
+        self._item(u16(d, 0x0C), d[0x0E], d[0x0F], u32(d, 4))
+
+    def _x0aa(self, d):
+        mask = int.from_bytes(d[4:132], "little")
+        self.spells, self.spells_known = {n for n in range(1024) if mask >> n & 1}, True
+
+    def _x050(self, d):
+        if d[4] and d[6] == 0:
+            self.worn[d[5]] = d[4]
+        else:
+            self.worn.pop(d[5], None)

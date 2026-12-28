@@ -1,0 +1,76 @@
+"""How far apart zones are, and which zone a character is in."""
+import json
+import logging
+import re
+from collections import defaultdict, deque
+from pathlib import Path
+
+import pymysql
+
+log = logging.getLogger("atlas")
+# {zone: [[scale x, offset x, scale z, offset z, then boxes of two corners]]}, one entry per map of the zone.
+# The numbers come from the community's map.ini for ApRadar (github.com/kosmika/ApRadar-Maps).
+MAPS = {int(zone): maps for zone, maps in json.loads((Path(__file__).parent / "maps.json").read_text()).items()}
+
+
+def grid(zone, pos):
+    """The square on the zone's map, such as "(J-9)": what <pos> gives in the game client. None if the map isn't known."""
+    x, height, z = pos
+    for scale_x, offset_x, scale_z, offset_z, *boxes in MAPS.get(zone, ()):
+        for i in range(0, len(boxes) - 5, 6):
+            if all(min(boxes[i + k], boxes[i + k + 3]) <= v <= max(boxes[i + k], boxes[i + k + 3]) for k, v in enumerate(pos)):
+                # Maps are 256 wide with squares of 16, and A and 1 start half a square in
+                column, row = int((offset_x + x * scale_x - 8) // 16), int((offset_z + z * scale_z + 8) // 16)
+                return f"({chr(65 + column)}-{row})" if 0 <= column < 15 and 1 <= row <= 15 else None
+    return None
+
+
+class Atlas:
+    """All zones of the game, joined where one can walk from one to the other."""
+
+    def __init__(self, server_dir):
+        server_dir = Path(server_dir)
+        names = re.findall(r"^  (\w+):\s+(\d+)", (server_dir / "data/enums/zone.yaml").read_text(), re.M)
+        self.slugs = {int(number): name.lower() for name, number in names}
+        self.next_to = defaultdict(set)
+        for path in (server_dir / "data/zones").glob("*/zone.yaml"):
+            for to in re.findall(r"^    to:\s+(\w+)", path.read_text(), re.M):
+                self.next_to[path.parent.name].add(to)
+                self.next_to[to].add(path.parent.name)
+
+    def apart(self, a, b):
+        """The number of zone lines between two zones (numbers), or None if one can't walk there."""
+        a, b = self.slugs.get(a), self.slugs.get(b)
+        queue, seen = deque([(a, 0)]), {a}
+        while queue:
+            zone, steps = queue.popleft()
+            if zone == b:
+                return steps
+            for other in self.next_to.get(zone, ()):
+                if other not in seen:
+                    seen.add(other)
+                    queue.append((other, steps + 1))
+        return None
+
+
+class Whereabouts:
+    """Looks up a character's zone with a database login that can read names and zones, and nothing else."""
+
+    def __init__(self, user=None, password=None):
+        self.login = (user, password) if user else None
+
+    def zone(self, name):
+        if not self.login:
+            return None
+        try:
+            db = pymysql.connect(host="127.0.0.1", user=self.login[0], password=self.login[1], database="xidb", connect_timeout=2, read_timeout=2)
+            try:
+                with db.cursor() as c:
+                    c.execute("SELECT IF(pos_zone = 0, pos_prevzone, pos_zone) FROM chars WHERE charname = %s", (name,))
+                    row = c.fetchone()
+                    return row and int(row[0])
+            finally:
+                db.close()
+        except pymysql.MySQLError as e:
+            log.warning("could not look up where %s is: %s", name, e)
+            return None

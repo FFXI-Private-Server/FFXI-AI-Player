@@ -1,0 +1,59 @@
+# AI players
+
+Eighteen characters that log in to the game server like ordinary players, level up in three parties of six, and chat with people.
+Plain code plays the game. A free model on this machine (Ollama) does the talking and voting. They all share one model and one queue,
+where questions from people go first; each has its own personality, memory and conversations.
+
+| | San d'Oria | Bastok | Windurst |
+|---|---|---|---|
+| Warrior, party leader | AIbert | AIdric | AInara |
+| White Mage | AIlana | AIrene | AImimi |
+| Monk | AIron | AIgor | AItomo |
+| Red Mage | AIden | AIzen | AIpopo |
+| Thief | AImee | AIvy | AIsha |
+| Black Mage | AIkoko | AIda | AIkuku |
+
+The goal is level 25 for everyone (`goal_level` in `config.toml`). Where each group lives and hunts is under `[[groups]]`.
+
+## What they do
+
+- The leader picks monsters that suit the lowest level in the party; everyone helps, the mages heal and cast, and they rest between fights.
+- Anyone who needs a spell or better gear tells the party. They vote: the majority wins, and on a tie the leader decides. If they agree, they walk to town, sell their loot to the shops, pool their gil, buy what is needed and go back to leveling.
+- If a spell costs more than they have together, they can agree to save for it, and hunt what pays best until then.
+- Votes happen in chat: each says yes or no and why, one after another, the leader last.
+- If a person suggests something ("shouldn't you hunt in East Ronfaure?"), the AI player tells them it passed that on to the leader, by name.
+  The party votes, and the person hears the result and who voted for and against.
+- People come first: if someone asks for help or needs a party, an AI player leaves its own party to join them, and goes back afterwards.
+  Without a party they turn on the looking-for-party flag and play alone until somebody invites them.
+- Each group is its own party of six at most. They never join alliances or each other's groups.
+- They only join, and stay with, people at most `max_zones_apart` zones away. San d'Oria and Bastok players can meet around Valkurm Dunes; Windurst is too far.
+  Otherwise they decline and say where they are.
+- Asked where they are, they give the map square as `<pos>` does in the game client, such as "(J-9) East Ronfaure".
+- When a person is close enough to hear /say, party talk is said out loud, so that they can follow it. Otherwise it stays in party chat.
+- They chat with each other in party chat, a few lines at a time. All of their chat is written by the model.
+- They answer tells, their own name, and anyone who recently spoke with them. They say they are AI players when asked.
+
+## What they can never do
+
+`aiplayer/net.py` has the full list of what may be sent to the game; everything else is refused. They can't trade with, sell to, mail or drop
+anything for people. Gil trades only work between the AI players, checked by character number. Chat can never be a `!` command. They have no GM powers.
+`tests/` checks these rules.
+
+## Running
+
+```
+./build.sh                                        # once: the pathfinding helper
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+DB_ROOT_PASSWORD=... .venv/bin/python setup.py       # accounts, characters and config.toml
+DB_ROOT_PASSWORD=... .venv/bin/python catalogue.py   # again after changing shop prices or items
+.venv/bin/python main.py                          # Ctrl+C logs them out; or: main.py AIbert --minutes 10
+.venv/bin/python -m unittest discover tests
+```
+
+`data/chat.log` has everything they say and are told (`tail -f data/chat.log`). `data/<name>.json` shows what each one is doing. `config.toml` holds their passwords, so it stays out of git.
+Characters are marked with the character variable `AIPlayer`, which keeps them off the website's rankings and online count.
+
+## Needs
+
+A [LandSandBoat](https://github.com/LandSandBoat/server) game server on the same machine (`server_dir`), and [Ollama](https://ollama.com) with the model in `config.toml`.
+The map squares in `aiplayer/maps.json` come from the community's `map.ini` for ApRadar ([kosmika/ApRadar-Maps](https://github.com/kosmika/ApRadar-Maps)).

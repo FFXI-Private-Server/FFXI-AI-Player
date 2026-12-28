@@ -235,7 +235,9 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
         log.debug("leaving the zone, state %s", state)
 
     def on_moved_by_server(self, now):
-        self.path = []
+        """Someone used !ai bring, for one: what it was walking to, fetching or running from is somewhere else now."""
+        self.path, self.exit, self.flight, self.pull = [], None, None, None
+        self.hands_off.clear()
 
     def on_action(self, now, actor, command, target):
         self._attacked(now, actor, target)

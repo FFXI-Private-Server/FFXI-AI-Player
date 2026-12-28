@@ -107,7 +107,7 @@ def party():
     """Five AI players around Kbtaru, level 3, with a monster 30 away."""
     players = [P(i + 1, n, j) for i, (n, j) in enumerate(zip(AI, JOBS))]
     members = [Member(p.me.id, name=p.name, level=10, job=p.me.job) for p in players] + [Member(50, name="Kbtaru", level=3, job=WAR)]
-    crew = NS(players=players, order=None)
+    crew = NS(players=players, order=None, trip=None, guests={"Kbtaru": {"id": 50}})
     mob = Entity(900, 900, pos=(30.0, 0.0, 0.0))
     for p in players:
         p.everyone, p.crew, p.team, p.leader = players, crew, players, players[0]
@@ -224,6 +224,23 @@ class Pulling(unittest.TestCase):
             p._hears_roles(self.now, 4, "Kbtaru", "ready")
         self.assertEqual(self.tank.crew.order["kind"], "follow")
         self.assertTrue(self.waits(self.thief, 1))
+
+    def test_pull_means_here_not_a_hunt_elsewhere(self):
+        self.tank.crew.order = {"kind": "hunt", "until": self.now + 99, "zone": "giddeus"}
+        for p in self.players:
+            p._hears_roles(self.now, 4, "Kbtaru", "pull")
+        self.assertEqual((self.tank.crew.order["kind"], self.tank.crew.order["who"]), ("follow", 50))
+        self.assertTrue(self.waits(self.thief, 1))
+
+    def test_level_sync(self):
+        self.assertTrue(self.tank._hears_roles(self.now, 4, "Kbtaru", "im level 10 letslevelsync"))
+        self.assertIn("only works from level 10", self.tank.said[0])        # Kbtaru is level 3 here
+        self.tank.me.party_others[-1].level = 10
+        self.tank._hears_roles(self.now, 4, "Kbtaru", "sync please")
+        self.assertIn("OK", self.tank.said[1])
+        self.thief.checked, self.thief.skip = {900: 1}, {900: 1}
+        self.thief._new_level()
+        self.assertEqual((self.thief.checked, self.thief.skip), ({}, {}))
 
     def test_chased(self):
         self.monk._hears_roles(self.now, 0, "Kbtaru", "Help! I'm being chased by Bee at: (G-7)!")

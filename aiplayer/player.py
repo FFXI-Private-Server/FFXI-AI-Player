@@ -200,6 +200,9 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
         self._ask_to_join(now)
         self._answer_call(now)
         self._sync_levels(now)
+        if me.level != self.level_seen:
+            self.level_seen = me.level
+            self._new_level()
         self._attack_when_there(now)
         self._errands(now)
         self._chat(now)

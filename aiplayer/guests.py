@@ -252,7 +252,8 @@ class Guests:
             return
         level = next(m.level for m in people if m.name == who)
         leads = me.id in me.party and me.party[me.id].leader
-        first, self.sync_told = self.sync_told != who, who
+        news = (who, level >= SYNC_FROM)        # said again once they have reached the level for it
+        first, self.sync_told = self.sync_told != news, news
         if level < SYNC_FROM:
             if leads and first:
                 self._say_to_party(now, f"{who} is level {level}, and level sync only works from level {SYNC_FROM}. We'll fight things that suit {who} until then.", (who, str(SYNC_FROM)), urgency=1)
@@ -261,7 +262,7 @@ class Guests:
             self.send(0x077, who.encode()[:15].ljust(16, b"\0") + bytes([0, LEVEL_SYNC, 0, 0]))
             if first:
                 self._say_to_party(now, f"I'm setting the level sync to {who}, so we all play at level {level}.", (who, str(level)), urgency=1)
-        elif first and not any(p.sync_told == who for p in team if p is not self) and not any(p.me.party[p.me.id].leader for p in team if p.me.id in p.me.party):
+        elif first and not any(p.sync_told == news for p in team if p is not self) and not any(p.me.party[p.me.id].leader for p in team if p.me.id in p.me.party):
             self._say_to_party(now, f"You lead this party, so only you can set the level sync. Set it to {who} and we'll all play at level {level}.", ("level sync", str(level)), urgency=1)
 
     # ---- alone ----

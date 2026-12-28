@@ -36,6 +36,8 @@ READY = re.compile(r"^\W*((i'?m|im|i am|we'?re|we are|all|ok|okay)\s+)*(ready|rd
 WHAT = re.compile(r"\bpull(?:ing)?\s+(?:us\s+|me\s+)?(?:(?:a|an|the|that|some|one|another|more|of|those|these)\s+)*([a-z][a-z' ]{2,30})", re.I)
 NOT_A_MONSTER = {"please", "plz", "pls", "now", "again", "one", "more", "for", "from", "here", "something", "anything", "stuff", "mobs", "mob", "monster", "monsters", "next", "when", "and", "then", "with", "them", "him", "her", "it", "to", "back", "everything", "guys", "man", "bro", "already"}
 SHORT = {"mandy": "mandragora", "quadavs": "quadav", "goblins": "goblin", "gobbies": "goblin", "gobby": "goblin", "bunny": "hare"}
+SYNC = re.compile(r"(level|lvl|lv) ?-?sync|\bsync\b", re.I)
+NO_SYNC = re.compile(r"\b(stop|end|no|dont|don't|cancel|remove|without|off)\b", re.I)
 CHASED = re.compile(r"\bchased by (?:an? |the )?([A-Z][\w' -]+?)(?:\s+at\b|[!.:(]|$)")
 NAMES = {"tank": "tank", "pull": "puller", "heal": "healer"}
 
@@ -105,6 +107,7 @@ class Roles:
     next_pull = 0.0
     rest_until = 0.0                    # a person said to rest: until everyone is healed, or this time
     ready_until = 0.0                   # a person said they are ready: no need to wait until they stand still
+    level_seen = 0
     wanted = None                       # the kind of monster a person asked for
 
     def _roles(self):
@@ -315,6 +318,8 @@ class Roles:
             if near:
                 self._attacked(now, min(near, key=lambda e: distance(e.pos, at)).id, person)
             return True
+        if SYNC.search(text) and not NO_SYNC.search(text) and "?" not in text:
+            return self._told_to_sync(now, channel, sender, text)
         resting = about_rest(text)
         if resting:
             return self._told_to_rest(now, channel, sender, text, resting)
@@ -330,7 +335,7 @@ class Roles:
             words = (f"{self._roles_said()}.", tuple(n for n in self._roles().values() if n))
         elif order[0] == "pull":
             self.wanted, self.rest_until = order[1], 0.0
-            self._not_to_town(now)
+            self._stay_with_person(now, ("rest", "hunt"))       # here, not somewhere else
             self.no_pull, self.ready_until, self.next_pull = False, now + 30, 0.0
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
@@ -347,13 +352,33 @@ class Roles:
             self._tell(now, sender, *words, channel)
         return True
 
-    def _not_to_town(self, now):
-        """The leader: a trip to town that a person sent the party on is off, it stays with them."""
+    def _stay_with_person(self, now, kinds=("rest",)):
+        """The leader: a trip to town or elsewhere that a person sent the party on is off, it stays with them."""
         crew = self.crew
-        if self.team and self.leader is self and crew.order and crew.order["kind"] == "rest" and crew.order.get("who"):
-            crew.order = dict(crew.order, kind="follow", until=now + 3600)
+        if self.team and self.leader is self and crew.order and crew.order["kind"] in kinds and crew.guests:
+            crew.order = dict(crew.order, kind="follow", zone=None, who=next(iter(crew.guests.values()))["id"], until=now + 3600)
             crew.trip = None
             self.path, self.exit = [], None
+
+    def _told_to_sync(self, now, channel, sender, text):
+        self.next_sync = 0.0
+        if self._speaks_first(text):
+            people = [(m.name, m.level) for m in self.me.party_others if m.name not in self.c["ai_names"] and m.level]
+            who, level = min(people, key=lambda p: p[1], default=(sender, 0))
+            self.talking_to[sender] = now
+            if any(m.synced_to for m in self.me.party.values()):
+                words = ("Level sync is already on.", ("level sync",))
+            elif level and level < 10:
+                words = (f"Level sync only works from level 10, and {who} is level {level}.", ("level 10",))
+            else:
+                words = (f"OK, level sync to {who} is coming.", (who,))
+            self._tell(now, sender, *words, channel)
+        return True
+
+    def _new_level(self):
+        """Its level changed, by itself or by level sync: what was too weak or too strong may not be now."""
+        self.checked.clear()
+        self.skip.clear()
 
     def _told_to_rest(self, now, channel, sender, text, what):
         """Kneel and heal right here, or get up again."""
@@ -363,7 +388,7 @@ class Roles:
             self.ready_until = now + 30
         elif self.pull and self.pull["stage"] == "go":
             self._pull_over(now, f"{sender} wants to rest")
-        self._not_to_town(now)          # they never meant that
+        self._stay_with_person(now)     # they never meant town
         if self._speaks_first(text):
             self.talking_to[sender] = now
             words = ("OK, resting here until everyone is healed.", ("rest",)) if what == "rest" else ("OK, we're up again.", ("up",))

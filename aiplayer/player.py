@@ -30,6 +30,7 @@ log = logging.getLogger("player")
 
 TICK = 0.35
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
+YELL = 26
 # Message numbers, from the server's data/enums/msg_basic.yaml
 DEFEATS, EXP, LEVEL_UP, EXP_CHAIN, FELL, BEATEN_BY = 6, 8, 9, 253, 20, 97
 TOO_FAR = {4, 78}
@@ -176,6 +177,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
         self._host(now)
         self._ask_to_join(now)
         self._sync_levels(now)
+        self._attack_when_there(now)
         self._errands(now)
         self._chat(now)
         if now >= self.ready_at and me.in_mog_house:
@@ -280,6 +282,9 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     # ---- chat ----
 
     def on_chat(self, now, channel, sender, text):
+        yelled = channel == YELL
+        if yelled:
+            channel = SHOUT             # it is heard in other zones too, that is all
         if channel not in (SAY, SHOUT, TELL, PARTY) or not sender or not text or sender == self.name:
             return
         if sender in self.c["ai_names"]:
@@ -300,7 +305,7 @@ class Player(Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
             self._understand(now, channel, sender, text)
         elif channel == PARTY and self._guest(sender) and self.leader is self and not any(n.lower() in text.lower() for n in self.c["ai_names"]):
             self._understand(now, channel, sender, text)
-        elif channel in (SAY, SHOUT) and NEEDS_PARTY.search(text):
+        elif channel in (SAY, SHOUT) and NEEDS_PARTY.search(text) and (not yelled or self._is_near(sender)):
             self._offer_help(now, sender, text)
 
     def _understand(self, now, channel, sender, text):

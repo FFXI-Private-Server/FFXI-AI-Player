@@ -18,6 +18,7 @@ class Company:
     """The part of Player that does what the person it plays with says."""
 
     task = None                         # {"kind": "hunt", "rest" or "stay", "zone", "there"}
+    prey = None                         # (monster, until, who said so): to attack once it sees one
     solo = None                         # shopping by itself, because they said so
 
     def _with(self, name):
@@ -37,22 +38,51 @@ class Company:
         self.busy_until = self.no_way_until = 0.0
         self.following = None if kind else self._person()
 
+    def _find_named(self, name):
+        """The nearest monster called that within reach, or None."""
+        names = self.world.monsters(self.nav_zone) if self.nav_zone else ()
+        near = [(sum((a - b) ** 2 for a, b in zip(e.pos, self.me.pos)), e.id) for e in self.me.entities.values()
+                if not e.player and e.hpp > 0 and e.id in names and self._monster(e.id) == name]
+        far, key = min(near, default=(1e9, None))
+        return self.me.entities[key] if far < 45 ** 2 else None
+
+    def _attack_when_there(self, now):
+        """They named a monster that was out of sight: attacks it once it is close enough to see it."""
+        if not self.prey:
+            return
+        name, until, sender = self.prey
+        if now > until or self.target:
+            self.prey = None
+            return
+        mob = self._find_named(name)
+        if mob:
+            self.prey = None
+            self._engage(now, mob, f"{sender} said so")
+
     def _attack_as_told(self, now, channel, sender, text):
         """They named a monster that is right here: attacks it. True if so."""
         if not self.nav_zone or "?" in text or len(text.split()) > 7 or re.search(r"\b(don'?t|not|no|avoid|careful|watch out|run)\b", text, re.I):
             return False
-        near = sorted((sum((a - b) ** 2 for a, b in zip(e.pos, self.me.pos)), e.id) for e in self.me.entities.values()
-                      if not e.player and e.hpp > 0 and e.id in self.world.monsters(self.nav_zone) and re.search(rf"\b{re.escape(self._monster(e.id))}s?\b", text, re.I))
-        if not near or near[0][0] > 45 ** 2:
-            named = next((n for n in {self._monster(i) for i in self.world.monsters(self.nav_zone)} if re.search(rf"\b{re.escape(n)}s?\b", text, re.I)), None)
-            if not named or not re.search(r"\b(attack|kill|pull|fight|get|hit)\b", text, re.I):
+        named = max((n for n in {self._monster(i) for i in self.world.monsters(self.nav_zone)} if re.search(rf"\b{re.escape(n)}s?\b", text, re.I)), key=len, default=None)
+        if not named:
+            return False
+        mob = self._find_named(named)
+        if not mob:
+            if not re.search(r"\b(attack|kill|pull|fight|get|hit)\b", text, re.I):
                 return False
+            who = next((e for e in self.me.entities.values() if e.player and e.name == sender), None)
+            close = who and sum((a - b) ** 2 for a, b in zip(who.pos, self.me.pos)) < 25 ** 2
+            if not close:
+                self.prey = (named, now + 90, sender)
+                if self._guest(sender):
+                    self._guest_says(now, "follow", None, sender)
+                else:
+                    self._new_task(None)
             if self._speaks_first(text):
                 self.talking_to[sender] = now
-                self._tell(now, sender, f"I don't see a {named} around here.", (named,), channel)
+                self._tell(now, sender, f"I don't see a {named} around here." if close else f"Coming to you, then I'll take the {named}.", (named,), channel)
             return True
-        mob = self.me.entities[near[0][1]]
-        if self.target and re.search(rf"\b{re.escape(self._monster(self.target.id))}s?\b", text, re.I):
+        if self.target and self._monster(self.target.id) == named:
             return True                 # on it already
         log.info("%s wants the %s dead", sender, self._monster(mob.id))
         self.hands_off.pop(mob.id, None)

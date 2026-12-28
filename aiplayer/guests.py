@@ -253,14 +253,17 @@ class Guests:
         crew = self.crew
         g["joined"], g["gone"] = True, None
         # From here on they say what happens
-        crew.trip = crew.errand = crew.activity = crew.goal = crew.order = crew.moogle = None
+        crew.trip = crew.errand = crew.activity = crew.goal = crew.moogle = None
+        # Until they say something else, the party goes where they go
+        crew.order = {"kind": "follow", "zone": None, "who": g["id"], "until": now + ORDER_LASTS}
+        self.path, self.exit = [], None
         crew.waiting_since = None
         for p in crew.players:
             p.asked_to_vote = None
         log.info("%s joined the party", name)
         self._remember(f"{name} joined the party")
         here = self._where()
-        self._say_to_party(now, f"Welcome {name}! We're at {here}, waiting for you. Where do you want to go?", (name, here), urgency=0)
+        self._say_to_party(now, f"Welcome {name}! We're at {here} and coming to you. Where do you want to go?", (name, here), urgency=0)
 
     def _guest_left(self, now, name):
         crew = self.crew
@@ -289,6 +292,7 @@ class Guests:
         order = self.crew.order
         if not self.team or self.leader is not self or not order or order["kind"] not in ("follow", "stay") or time.monotonic() > order["until"]:
             return False
+        self._gather(time.monotonic())      # whoever dropped out gets an invite; nobody is waited for
         if order["kind"] == "stay":
             self.path = []
             return True

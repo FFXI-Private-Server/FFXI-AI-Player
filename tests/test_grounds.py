@@ -44,6 +44,13 @@ class Places(unittest.TestCase):
         self.assertEqual({tuple(h["pos"]) for h in self.g.held.values()}, {(0, 0, 0)})      # not past the level 30 monsters
         self.assertEqual(self.ask("low", 1)["zone"], "field")
 
+    def test_safe_places_first(self):
+        about = {"typical": 5, "next": ["city"], "camps": [camp(4, 6, 0, city=5), camp(4, 6, 90, city=3)]}
+        g = Grounds({"city": {"typical": 0, "next": ["field"], "camps": []}, "field": about}, {"city": 1, "field": 2})
+        self.assertEqual({g.spot(0, f"p{i}", 5, 1)["pos"][0] for i in range(5)}, {90})
+        about["camps"][1]["ways"]["city"] = about["camps"][0]["ways"]["city"] = 6
+        self.assertIsNone(g.spot(0, "late", 5, 1))
+
     def test_no_road_through_where_it_would_die(self):
         self.assertNotIn("dunes", self.g._roads("city", 6))     # the plateau is too much for level 6
         self.assertIn("dunes", self.g._roads("city", 8))

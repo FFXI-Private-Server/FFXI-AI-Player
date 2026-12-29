@@ -61,14 +61,16 @@ class Grounds:
     def _choices(self, name, level, start, size, only=None):
         """[(how good, zone, camp)]"""
         found = []
-        brave = level + (6 if size > 2 else 2)
+        brave = level + (6 if size > 2 else 0)
         for zone, (steps, before) in self._roads(start, level).items():
             if only and zone != only:
                 continue
-            camps = [c for c in self.zones[zone]["camps"] if self.suits(c, level, size) and
-                     (before is None and min(c["ways"].values()) <= brave or c["ways"].get(before, 999) <= brave)]
+            risks = {id(c): min(c["ways"].values()) if before is None else c["ways"].get(before, 999) for c in self.zones[zone]["camps"] if self.suits(c, level, size)}
+            camps = [c for c in self.zones[zone]["camps"] if risks.get(id(c), 999) <= brave]
             if not camps:
                 continue
+            safe = [c for c in camps if risks[id(c)] <= brave - 2]       # nothing there that attacks and can beat it
+            camps = safe or camps
             # Everyone has a taste of their own, which changes as they level
             taste = zlib.crc32(f"{name} {zone} {level // 3}".encode()) % 100 / 25
             new = 5 if level >= SPREAD_FROM and zone not in self.first else 0

@@ -83,3 +83,14 @@ class Places(unittest.TestCase):
     def test_moves_on_when_it_has_outgrown_the_place(self):
         self.assertEqual(self.ask("a", 1)["pos"], [0, 0, 0])
         self.assertNotEqual(self.ask("a", 9, 60)["zone"], "field")
+
+    def test_beginners_vote_for_places_near_their_city(self):
+        from types import SimpleNamespace as NS
+        from aiplayer.goals import Goals
+        p = Goals()
+        p.c = {"zones": ["field"], "atlas": NS(apart=lambda a, b: 1)}
+        p.world, p.me, p.nav_zone = NS(ids={"field": 1, "tomb": 2}, calm=lambda slug, top: True), NS(zone=9), "city"
+        p._hunting_zones = lambda: ["field", "tomb"]
+        for level, zones in ((4, ["field"]), (5, ["field", "tomb"])):
+            p._team_level = lambda: level
+            self.assertEqual([z for _, z in p._zones_near()], zones)

@@ -9,8 +9,8 @@ import re
 import struct
 import time
 
-
 from .brain import clean
+from .grounds import SPREAD_FROM
 from .nav import distance
 
 log = logging.getLogger("goals")

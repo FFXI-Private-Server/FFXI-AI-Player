@@ -1,0 +1,72 @@
+import unittest
+
+from aiplayer.grounds import MOST, TURN, Grounds
+
+
+def camp(low, high, x=0, **ways):
+    return dict(pos=[x, 0, 0], low=low, high=high, count=6, ways=ways)
+
+
+ZONES = {
+    "city": {"typical": 0, "next": ["field"], "camps": []},
+    "field": {"typical": 5, "next": ["city", "tomb", "plateau"], "camps": [camp(1, 3, city=0, tomb=0), camp(4, 6, 90, city=0, tomb=0)]},
+    "tomb": {"typical": 9, "next": ["field"], "camps": [camp(3, 5, field=4), camp(4, 6, 50, field=30)]},
+    "plateau": {"typical": 12, "next": ["field", "dunes"], "camps": [camp(8, 12, field=12, dunes=12)]},
+    "dunes": {"typical": 22, "next": ["plateau"], "camps": [camp(5, 7, plateau=7)]},
+}
+CITY = 1
+
+
+class Places(unittest.TestCase):
+    def setUp(self):
+        self.g = Grounds(ZONES, {"city": 1, "field": 2, "tomb": 3, "plateau": 4, "dunes": 5})
+
+    def ask(self, name, level, now=0, **k):
+        return self.g.spot(now, name, level, CITY, **k)
+
+    def test_ten_in_a_zone(self):
+        got = [self.ask(f"p{i}", 1) for i in range(14)]
+        self.assertEqual([g and g["zone"] for g in got], ["field"] * MOST + [None] * 4)
+        self.assertEqual(self.ask("p3", 1, 60), got[3])         # it stays where it is
+        self.g.leave("p3")
+        self.assertEqual(self.ask("p12", 1, 60)["zone"], "field")
+
+    def test_people_get_room(self):
+        for i in range(10):
+            self.ask(f"p{i}", 1, i)
+        self.g.people_are({2: 1})
+        self.assertEqual([bool(self.ask(f"p{i}", 1, 20)) for i in range(10)], [True] * 6 + [False] * 4)      # who came last goes first
+        self.g.people_are({2: 3})
+        self.assertFalse(any(self.ask(f"p{i}", 1, 30) for i in range(10)))
+
+    def test_other_places_from_level_five(self):
+        self.assertEqual({self.ask(f"p{i}", 5)["zone"] for i in range(8)}, {"tomb"})
+        self.assertEqual({tuple(h["pos"]) for h in self.g.held.values()}, {(0, 0, 0)})      # not past the level 30 monsters
+        self.assertEqual(self.ask("low", 1)["zone"], "field")
+
+    def test_no_road_through_where_it_would_die(self):
+        self.assertNotIn("dunes", self.g._roads("city", 6))     # the plateau is too much for level 6
+        self.assertIn("dunes", self.g._roads("city", 8))
+
+    def test_turns(self):
+        for i in range(10):
+            self.ask(f"p{i}", 1)
+        for t in range(60, TURN + 60, 60):
+            for i in range(10):
+                self.ask(f"p{i}", 1, t)
+        self.assertTrue(self.ask("p0", 1, TURN + 60))           # nobody waits, so it can stay
+        self.assertIsNone(self.ask("new", 1, TURN + 61))
+        self.assertIsNone(self.ask("p0", 1, TURN + 62))
+        self.assertTrue(self.ask("new", 1, TURN + 63))
+
+    def test_a_party_counts_for_all_its_members(self):
+        self.ask("six", 5, size=6, wanted="field")
+        self.assertIsNone(self.ask("more", 5, size=6, wanted="field"))
+        self.assertTrue(self.ask("sent", 5, size=6, wanted="field", must=True))
+        self.g.leave("sent")
+        self.assertEqual(self.g.crowd("field"), 6)
+        self.assertEqual(sum(bool(self.ask(f"p{i}", 1)) for i in range(9)), 4)
+
+    def test_moves_on_when_it_has_outgrown_the_place(self):
+        self.assertEqual(self.ask("a", 1)["pos"], [0, 0, 0])
+        self.assertNotEqual(self.ask("a", 9, 60)["zone"], "field")

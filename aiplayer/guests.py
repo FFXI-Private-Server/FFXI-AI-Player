@@ -161,21 +161,25 @@ class Guests:
         if crew.asking or any(not g["joined"] for g in crew.guests.values()) or crew.moogle or len(self.me.party) < 2 or len(crew.players) < BIG_GROUP:
             return                      # one at a time
         for name, who in seekers.look(now, self.c["ai_names"]).items():
-            if name in crew.guests or any(p.helping and p.helping["name"] == name for p in self.everyone):
+            if name in crew.guests or any(p.helping and p.helping["name"] == name for p in crew.players):
                 continue
             mine = self._steps_to(who["zone"])
             if mine is None:
                 continue
-            others = [p._how_near(who) for p in self.everyone if p.crew is not crew and p.free and len(p.crew.players) >= BIG_GROUP and p.me.party_others]
-            nearest = min(self._team(), key=lambda p: p._how_near(who))
-            if min(others, default=FAR) < nearest._how_near(who) or not seekers.may_ask(name, now):
+            if not seekers.may_ask(name, now):
                 continue
-            crew.asking[name] = now
-            crew.offered[name] = now
-            levels = [p.me.level for p in self._team()]
-            span = f"level {min(levels)}" + (f" to {max(levels)}" if max(levels) > min(levels) else "")
-            log.info("%s is looking for a party, %s is nearest", name, nearest.name)
-            nearest.asking_for = (name, span)
+            nearest = min(self._team(), key=lambda p: p._how_near(who))
+
+            def ask(now, name=name, nearest=nearest):
+                levels = [p.me.level for p in self._team()]
+                if not levels or crew.asking:
+                    return
+                crew.asking[name] = crew.offered[name] = now
+                span = f"level {min(levels)}" + (f" to {max(levels)}" if max(levels) > min(levels) else "")
+                log.info("%s is looking for a party, %s is nearest", name, nearest.name)
+                nearest.asking_for = (name, span)
+            # The other groups see the flag too: the nearest one asks
+            self.brain.bid(self.answers, ask, f"seek {name}", nearest._how_near(who), wait=2.5, hold=10, unless=[f"helped {name}"])
             return
 
     def _ask_to_join(self, now):
@@ -196,16 +200,28 @@ class Guests:
     # ---- somebody calls for players ----
 
     def _called(self, now, name, count):
-        """Shouted or yelled for everyone to hear: the nearest group answers, through its leader."""
+        """Shouted or yelled for everyone to hear. For four or more a whole group comes if there is one, else those who play alone or in pairs."""
         if not self.c["seekers"].first_to_hear(name, now):
             return
+        crew = self.crew
         who = self.c["whereabouts"].person(name)
-        free = [p for p in self.everyone if p.free and len(p.crew.players) >= BIG_GROUP and not set(p.crew.guests) - {name}]
-        if not who or not free:
+        free = [p for p in crew.players if p.free]
+        if not who or not free or set(crew.guests) - {name}:
             return
-        nearest = min(free, key=lambda p: p._how_near(who))
-        log.info("%s calls for %d players: the group of %s is nearest", name, count, nearest.crew.leader.name)
-        nearest.crew.leader.call = (name, count)
+        group = len(crew.players) >= BIG_GROUP
+        near = min(p._how_near(who) for p in free)
+        if near == FAR or not group and len(free) > count:
+            return
+
+        def come(now):
+            log.info("%s calls for %d players, and is answered", name, count)
+            if group:
+                crew.leader.call = (name, count)
+                return
+            for p in free:
+                p._join_too(now, name)
+                p._tell(now, name, f"I'm coming! I'm a level {p.me.level} {p.job_name()}. Send me a party invite.", (str(p.me.level), "invite"))
+        self.brain.bid(self.answers, come, f"call {name}", [group != (count >= 4), *near], count=count, weight=count if group else len(free), wait=1.5, hold=20)
 
     def _answer_call(self, now):
         if not self.call:
@@ -262,15 +278,8 @@ class Guests:
             self.send(0x077, who.encode()[:15].ljust(16, b"\0") + bytes([0, LEVEL_SYNC, 0, 0]))
             if first:
                 self._say_to_party(now, f"I'm setting the level sync to {who}, so we all play at level {level}.", (who, str(level)), urgency=1)
-        elif first and not any(p.sync_told == news for p in team if p is not self) and not any(p.me.party[p.me.id].leader for p in team if p.me.id in p.me.party):
+        elif first and self.name == min(p.name for p in team) and not any(p.sync_told == news for p in team if p is not self) and not any(p.me.party[p.me.id].leader for p in team if p.me.id in p.me.party):
             self._say_to_party(now, f"You lead this party, so only you can set the level sync. Set it to {who} and we'll all play at level {level}.", ("level sync", str(level)), urgency=1)
-
-    # ---- alone ----
-
-    def _solo_ground(self):
-        """Where it can hunt by itself while a person has its place: the best zone where most monsters are below its level."""
-        zones = [slug for _, slug in self.c["hunting"]]
-        return next((slug for slug in reversed(zones) if self.world.calm(slug, self.me.level - 1)), zones[0])
 
     # ---- the answer ----
 

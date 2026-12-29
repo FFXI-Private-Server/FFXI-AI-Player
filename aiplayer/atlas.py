@@ -81,6 +81,12 @@ class Whereabouts:
                            f"JOIN char_stats s ON s.charid = c.charid WHERE {which}", values)
         return None if rows is None else {r[0]: {"id": int(r[1]), "job": int(r[2]), "zone": int(r[3]), "partied": bool(r[4])} for r in rows}
 
+    def crowds(self):
+        """{zone: how many people are there}, without the AI players. None if that can't be found out."""
+        rows = self._query("SELECT IF(c.pos_zone = 0, c.pos_prevzone, c.pos_zone), COUNT(*) FROM chars c JOIN accounts_sessions a ON a.charid = c.charid "
+                           "WHERE c.charname NOT LIKE %s GROUP BY 1", ("[AI]%",))
+        return None if rows is None else {int(zone): int(n) for zone, n in rows}
+
     def account(self, name):
         """The account number of a character, 0 if there is no such character, None if that can't be found out."""
         row = self._look("accid", name, missing=(0,))

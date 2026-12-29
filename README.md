@@ -1,7 +1,7 @@
 # AI players
 
-A hundred characters that log in to the game server like ordinary players, level up and chat with people. Eighteen play in three parties of six;
-the other 82 go around alone or with one friend, and team up only with people.
+A thousand characters that log in to the game server like ordinary players, level up and chat with people. Eighteen play in three parties of six;
+the others go around alone or with one friend, and team up only with people.
 Plain code plays the game. A free model on this machine (Ollama) does the talking and voting. They all share one model and one queue,
 where questions from people go first; each has its own personality, memory and conversations.
 
@@ -73,12 +73,24 @@ of the other AI players in their own party, for talk among themselves only. They
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 DB_ROOT_PASSWORD=... .venv/bin/python setup.py       # accounts, characters and config.toml (--sql FILE: for a database elsewhere)
 DB_ROOT_PASSWORD=... .venv/bin/python catalogue.py   # again after changing shop prices or items
-.venv/bin/python main.py                          # Ctrl+C logs them out; or: main.py '[AI]Bert' --minutes 10
-.venv/bin/python -m unittest discover tests
+.venv/bin/python camps.py                         # again after changing monsters: where they can hunt, into camps.json
+.venv/bin/python keeper.py run                    # everyone, each team in a program of its own (this is what aiplayers.service does)
+.venv/bin/python keeper.py status Hugo            # also: restart Hugo, stop Hugo, start Hugo, restart all
+.venv/bin/python main.py '[AI]Bert' --minutes 10  # try something out in one program; stop that player in the keeper first
+.venv/bin/python -m unittest discover -t . tests
 ```
 
 `data/chat.log` has everything they say and are told (`tail -f data/chat.log`). `data/<name>.json` shows what each one is doing. `config.toml` holds their passwords, so it stays out of git.
 Characters are marked with the character variable `AIPlayer`, which keeps them off the website's rankings and online count.
+
+## How it is put together
+
+- `keeper.py` starts, watches and restarts the programs. A nursery loads the game's data once and splits off a program per team, so each needs only a few MB of its own.
+  Whoever plays alone is a program of their own; pairs and parties share one, because they plan together. `restart NAME` uses the newest code and settings for that team only.
+- `aiplayer/desk.py` runs in the keeper: the queue for the model (people first), who answers when many hear a call, looking people up, and how AI players of different teams in one party are doing.
+- `aiplayer/grounds.py` hands out places to hunt: at most ten AI players in a zone, four fewer for each person there. It picks places that suit their level and are safe to walk to, and from level 5
+  prefers other areas and dungeons to the first fields. When others wait, a place is for 40 minutes. Without one they are in town.
+- `more.json` has most of the players (`roster.py 1000` invents more; then `setup.py`). In `config.toml`, a `[[players]]` part can have settings of its own, such as `model`.
 
 ## Needs
 

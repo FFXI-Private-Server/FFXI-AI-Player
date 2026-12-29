@@ -83,6 +83,7 @@ def gil_order(text, ai_names):
     """(who should get gil, how much or None for all) if the text says to give gil to an AI player, else None."""
     if not GIVE.search(text):
         return None
+    ai_names = [n for n in ai_names if mentions(text, n)]
     to = next((n for lead in (r"\bto", r"\b(?:give|hand|pass|send|lend)") for n in ai_names if re.search(rf"{lead}\s+{pattern(n)}", text, re.I)), None)
     if not to:
         return None

@@ -12,6 +12,7 @@ import re
 import secrets
 import sys
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import bcrypt
@@ -176,19 +177,20 @@ def main():
     title = lambda g: g.get("name", g["city"])
     groups = {title(g) for g in old["groups"]}
     text += "".join(block("groups", g) for g in tomllib.loads(example)["groups"] if title(g) not in groups)
+    more = json.loads((HERE / "more.json").read_text()) if (HERE / "more.json").exists() else []       # see roster.py
     have = {p["name"] for p in old.get("players", [])}
-    for city, name, race, face, size, job, persona, *roams in PLAYERS + ROAMERS:
-        if name in have:
-            continue
-        login, password, made = create(city, name, race, face, size, job)
+    new = [p for p in PLAYERS + ROAMERS + more if p[1] not in have]
+    with ThreadPoolExecutor() as pool:      # hashing a password takes a while
+        accounts = list(pool.map(lambda p: create(*p[:6]), new))
+    for (city, name, _, _, _, job, persona, *roams), (login, password, made) in zip(new, accounts):
         statements += made
         values = dict(name=name, city=city, job=job, login=login, password=password, persona=persona)
         if roams:
             pair, *area = roams
             values |= dict(group=" ".join([city, "roamers", *map(str, area)]), pair=pair or "")
         text += block("players", values)
-        print("New:", name)
     tomllib.loads(text)
+    print(len(new), "new players")
     part = config.with_suffix(".new")
     part.unlink(missing_ok=True)
     with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:

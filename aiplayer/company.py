@@ -109,6 +109,7 @@ class Company:
     def _join_too(self, now, name):
         """Called by the one who is with that person already."""
         self.helping = {"name": name, "since": now, "joined": False, "alone": None}
+        self.brain.tell("note", key=f"helped {name}", seconds=180)
         self.leave_at = now + 3 if self.me.party_others else None
         self.path, self.exit = [], None
 

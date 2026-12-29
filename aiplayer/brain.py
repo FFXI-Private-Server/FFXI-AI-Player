@@ -3,12 +3,9 @@
 The model only ever returns a line of chat and a choice from a short list. It has no way to send
 anything to the game itself.
 """
-import itertools
 import json
 import logging
-import queue
 import re
-import threading
 import urllib.request
 
 from .names import pattern
@@ -53,32 +50,13 @@ def split_line(words, limit=120):
 
 
 class Brain:
+    """Asks the model. The desk decides whose question is next, see desk.py."""
+
     def __init__(self, url, model):
         self.url, self.model = url.rstrip("/"), model
-        self.jobs, self.count = queue.PriorityQueue(maxsize=60), itertools.count()
-        threading.Thread(target=self._work, daemon=True, name="brain").start()
 
-    def ask(self, done, tag, system, messages, schema, urgency=0, temperature=0.8):
-        """Queues a question (people first: 0 chat, 1 party votes, 2 own plans); the answer turns up in the queue `done` as (tag, answer or None)."""
-        try:
-            self.jobs.put_nowait((urgency, next(self.count), done, tag, system, messages, schema, temperature))
-            return True
-        except queue.Full:
-            log.warning("too many questions waiting; skipped one")
-            return False
-
-    def _work(self):
-        while True:
-            _, _, done, tag, system, messages, schema, temperature = self.jobs.get()
-            try:
-                answer = self.query(system, messages, schema, temperature)
-            except Exception as e:
-                log.warning("the model didn't answer: %s", e)
-                answer = None
-            done.put((tag, answer))
-
-    def query(self, system, messages, schema, temperature=0.8):
-        body = {"model": self.model, "stream": False, "format": schema, "keep_alive": "30m",
+    def query(self, system, messages, schema, temperature=0.8, model=None):
+        body = {"model": model or self.model, "stream": False, "format": schema, "keep_alive": "30m",
                 "options": {"temperature": temperature, "num_ctx": 4096, "num_predict": 160},
                 "messages": [{"role": "system", "content": system}] + messages}
         request = urllib.request.Request(self.url + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})

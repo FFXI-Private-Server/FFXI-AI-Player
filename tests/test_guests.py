@@ -11,6 +11,23 @@ from aiplayer.guests import Guests, Seekers, makes_room, said_yes, sync_target, 
 from aiplayer.jobs import level_pick
 from aiplayer.party import Crew, Partying
 
+
+
+class FirstWins:
+    """A desk where the first to bid for something is the one who does it."""
+
+    def __init__(self):
+        self.taken, self.notes = set(), []
+
+    def bid(self, done, act, key, score, **k):
+        if key not in self.taken:
+            self.taken.add(key)
+            act(k.get("now", time.monotonic()))
+
+    def tell(self, op, **what):
+        self.notes.append(what)
+
+
 TEAM = [("AIa", 1), ("AIb", 3), ("AIc", 2), ("AId", 5), ("AIe", 6), ("AIf", 4)]
 
 
@@ -66,16 +83,6 @@ class Sync(unittest.TestCase):
         self.assertIsNone(sync_target([("Bob", 30)], [14, 15]))     # a sync can't raise anyone
         self.assertIsNone(sync_target([("Bob", 0)], [14, 15]))      # anonymous
         self.assertIsNone(sync_target([], [14]))
-
-
-class Alone(unittest.TestCase):
-    def test_where_to_farm(self):
-        def ground(level):
-            p = P(1, "AIa", 3, None, None)
-            p.me.level, p.c["hunting"] = level, [[6, "forest"], [13, "plateau"], [75, "dunes"]]
-            p.world = NS(calm=lambda slug, top: top >= {"forest": 6, "plateau": 12, "dunes": 22}[slug])
-            return p._solo_ground()
-        self.assertEqual([ground(n) for n in (1, 10, 13, 22, 25)], ["forest", "forest", "plateau", "plateau", "dunes"])
 
 
 class LevelOfJob(unittest.TestCase):
@@ -140,6 +147,7 @@ class Flags(unittest.TestCase):
 class P(Partying, Guests):
     def __init__(self, id, name, job, seekers, whereabouts):
         self.name, self.sent, self.said, self.told_by = name, [], [], None
+        self.brain = self.answers = None
         self.me = NS(id=id, job=job, level=10, zone=100, party={}, party_others=[], event=None, entities={}, pos=(0, 0, 0))
         self.net = NS(closed=False, entered=True)
         self.world = NS(slugs={100: "here"})
@@ -160,8 +168,9 @@ class Joining(unittest.TestCase):
         seekers = Seekers(NS(seekers=lambda: {"Bob": bob}))
         self.players = [P(i + 1, n, j, seekers, NS(person=lambda name: bob)) for i, (n, j) in enumerate(TEAM)]
         self.crew = Crew(self.players, self.players[0])
+        desk = FirstWins()
         for p in self.players:
-            p.everyone = self.players
+            p.everyone, p.brain = self.players, desk
         self.party([1, 2, 3, 4, 5, 6])
         self.boss, self.now = self.players[0], time.monotonic()
 
@@ -252,6 +261,7 @@ class Joining(unittest.TestCase):
         self.boss._called(self.now, "Bob", 5)
         self.boss._answer_call(self.now)
         self.crew.guests["Bob"]["joined"] = True
+        self.boss.brain.taken.clear()
         self.boss._called(self.now + 30, "Bob", 5)
         self.boss._answer_call(self.now + 30)
         self.assertFalse(self.crew.guests["Bob"]["joined"])     # invited anew

@@ -19,6 +19,7 @@ from .jobs import OFFER_LASTS, Jobs, asks_jobs, job_pick
 from .names import mentions
 from .nav import apart, distance
 from .net import TRADE_CANCEL, Connection, Lobby
+from .peers import Peers
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
 from .company import BRING, Company
 from .danger import BREATHER, Danger
@@ -29,6 +30,7 @@ from .shopping import Shopping
 from .state import State
 from .town import Town
 from .guests import Guests, calls_for
+from .hunting import Hunting
 
 log = logging.getLogger("player")
 
@@ -56,7 +58,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Town, Goals, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
@@ -213,6 +215,8 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
                 self._act(now, dt)
         if not self.leaving_at:
             self._position()
+        self._share(now)
+        self._keep_spot(now)
         self._report(now)
 
     def on_zoned(self, now):
@@ -495,12 +499,10 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
         if activity and activity["kind"] != "level":
             minutes = max(1, round((activity["until"] - time.monotonic()) / 60))
             return f"your party voted to {activity['what']}, for about {minutes} more minutes. {activity['why']}. After that you vote on what to do next"
-        for i, (top, slug) in enumerate(self.c["hunting"]):
-            if level <= top:
-                onward = self.c["hunting"][i + 1:]
-                return (f"the plan is to hunt in {self.world.title(slug)} until everyone is level {top + 1 if self.crew.turn[1] else min(top + 1, self.c['goal_level'])}"
-                        + (f", which takes hours, then move on to {self.world.title(onward[0][1])}" if onward else ""))
-        return "the plan is to keep leveling"
+        spot = self.leader.spot
+        if spot:
+            return f"the plan is to hunt in {self.world.title(spot['zone'])} for a while and get above level {level}, then see where there is room"
+        return "the hunting grounds are full, so you are taking it easy in town until a place comes free"
 
     def _persona(self, to_party=False, about=""):
         """What the model is told. Facts about other characters are only there for talk among the AI players."""
@@ -567,6 +569,16 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
     def _answers(self, now):
         while not self.answers.empty():
             tag, answer = self.answers.get()
+            if tag[0] == "peers":
+                self._meet_peers(now, answer)
+                continue
+            if tag[0] == "spot":
+                self._got_spot(now, answer)
+                continue
+            if tag[0] == "bid":
+                if answer:
+                    tag[1](now)
+                continue
             if tag[0] == "party line":
                 self._party_line(now, *tag[1:], answer)
                 continue
@@ -1003,7 +1015,12 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
                 return
         ground = self._hunting_ground()
         camp = self.crew.activity["nm"]["pos"] if doing == "nm" and self.nav_zone != ground else None
-        if not self._travel(ground, camp):
+        if not ground:
+            return self._wait_for_spot(now)
+        if not camp and self.spot and self.spot["zone"] == ground:
+            if not self._to_camp(now):
+                return
+        elif not self._travel(ground, camp):
             return
         if doing == "nm" and self._camp(now):
             return
@@ -1029,6 +1046,8 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
             return
         if self.task:
             return self._no_prey(now)
+        if self.spot and self.spot["zone"] == self.nav_zone and doing != "nm":
+            return self._around_camp()
         self._wander(40 if doing == "nm" else 70)
 
     def _pick_prey(self, now, names, farming=False, doing=None, top=99):
@@ -1037,7 +1056,7 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
         mine = {me.id} | set(me.party)
         near = sorted((distance(e.pos, me.pos), e.id) for e in me.entities.values()
                       if not e.player and e.id in names and e.hpp == 100 and e.claim in (0, *mine)
-                      and self.skip.get(e.id, 0) < now and distance(e.pos, me.pos) < 45)
+                      and self.skip.get(e.id, 0) < now and distance(e.pos, me.pos) < 45 and not self._someones(e))
         if farming:
             # Farming: go for what pays best nearby
             worth = self.world.loot(self.nav_zone, self.shops["prices"])
@@ -1067,8 +1086,6 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
     def _hunting_ground(self):
         if self.task:
             return self.task["zone"] or self.nav_zone
-        if self.benched:
-            return self._solo_ground()
         order = self.crew.order if self.team else None
         if order and order["kind"] == "hunt" and order["until"] > time.monotonic():
             return order["zone"]
@@ -1078,10 +1095,7 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
                 return step[1]
         elif self._doing() in ("farm", "nm"):
             return self.crew.activity["zone"]
-        for top, slug in self.c["hunting"]:
-            if (self._team_level() if self.team else self.me.level) <= top:
-                return slug
-        return self.c["hunting"][-1][1]
+        return self.spot["zone"] if self.spot else None
 
     # ---- moving ----
 
@@ -1245,15 +1259,16 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
         self.journal.append(what)
 
     def _report(self, now):
-        if now - getattr(self, "_reported", 0) < 5:
+        if now - getattr(self, "_reported", 0) < 10:
             return
         self._reported = now
         me = self.me
         status = dict(name=self.name, job=self.job_name(), jobs=me.jobs, turn=self.crew.turn, zone=self.world.name(me.zone), pos=[round(v, 1) for v in me.pos], level=me.level, health=me.hpp, hp=me.hp,
-                      tp=me.tp, gil=me.gil, bag=len(me.items), exp=me.exp, plan=self.plan, status=me.status, party=[m.name for m in me.party_others], resting=self.resting,
+                      tp=me.tp, gil=me.gil, bag=len(me.items), exp=me.exp, plan=self.plan, ground=self._hunting_ground(), status=me.status, party=[m.name for m in me.party_others], resting=self.resting,
                       fighting=self._monster(self.target.id) if self.target else None, minutes=round((now - self.started) / 60, 1), **self.counts)
         path = Path(self.c["data_dir"]) / f"{self.name}.json"
         path.write_text(json.dumps(status, indent=1))
+        self.brain.tell("report", name=self.name, level=me.level, zone=status["zone"], ground=status["ground"])
 
 
 def step(a, b, length):

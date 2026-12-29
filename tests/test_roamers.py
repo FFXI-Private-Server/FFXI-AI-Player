@@ -1,7 +1,6 @@
 import unittest
 from types import SimpleNamespace as NS
 
-from aiplayer.guests import Seekers
 from aiplayer.party import Crew
 from aiplayer.player import Player
 from aiplayer.shopping import Trip
@@ -46,36 +45,39 @@ class Roamers(unittest.TestCase):
 
 
 class Offers(unittest.TestCase):
-    """Someone calls for a party and a whole zone hears it: one of them answers."""
+    """Someone calls for a party and a whole zone hears it."""
 
-    def everyone(self):
-        six = [player(f"[AI]Six{i}") for i in range(6)]
-        Crew(six, six[0])
-        loners = [player(f"[AI]Lone{i}", alone=True) for i in range(8)]
-        for p in loners:
+    def setUp(self):
+        self.six = [player(f"[AI]Six{i}") for i in range(6)]
+        Crew(self.six, self.six[0])
+        self.loners = [player(f"[AI]Lone{i}", alone=True) for i in range(8)]
+        for p in self.loners:
             Crew([p])
-        far = player("[AI]Far", alone=True)
-        Crew([far])
-        far.me.zone = 2
-        team, seekers = six + loners + [far], Seekers(None)
-        for p in team:
-            p.everyone, p.me.job, p.c["seekers"] = team, 1, seekers
-        return six, loners, team
+        self.team = self.six + self.loners
+        for p in self.team:
+            p.me.job, p.brain, p.answers = 1, self, None
+        self.bids = []
+
+    def bid(self, done, act, key, score, **k):
+        self.bids.append((score, act))
+
+    def winner(self, words):
+        for p in self.team:
+            p._offer_help(1000, "Someone", words)
+        min(self.bids, key=lambda b: b[0])[1](1000)
+        return [p for p in self.team if p.offer]
 
     def test_one_loner_offers(self):
-        six, loners, team = self.everyone()
-        for p in team[:-1]:
-            p._offer_help(100, "Someone", "anyone want to party?")
-        self.assertEqual([p in loners for p in team if p.offer], [True])
-        for p in team[:-1]:
-            p._offer_help(150, "Someone", "anyone want to party?")
-        self.assertEqual(len([p for p in team if p.offer]), 1)
+        found = self.winner("anyone want to party?")
+        self.assertEqual(len(found), 1)
+        self.assertIn(found[0], self.loners)
+        self.assertEqual(len(self.bids), 9)         # the party of six bids once
+        self.winner("anyone want to party??")
+        self.assertEqual(len(self.bids), 9)         # asking again right away changes nothing
 
     def test_the_job_they_ask_for(self):
-        six, loners, team = self.everyone()
-        loners[3].me.job = 3
-        six[0]._offer_help(100, "Someone", "lfm need a whm")
-        self.assertEqual([p.name for p in team if p.offer], ["[AI]Lone3"])
+        self.loners[3].me.job = 3
+        self.assertEqual([p.name for p in self.winner("lfm need a whm")], ["[AI]Lone3"])
 
 
 class Roster(unittest.TestCase):

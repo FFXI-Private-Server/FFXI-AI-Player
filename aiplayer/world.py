@@ -119,6 +119,7 @@ class World:
         levels = self.spawn_levels(slug)
         return [i for i in self.monsters(slug) if 0 < levels.get(i, 0) <= top]
 
+    @functools.lru_cache(maxsize=None)
     def calm(self, slug, top):
         """True if most of what walks around in a zone is no higher than this level."""
         levels, names = self.spawn_levels(slug), self.monsters(slug)
@@ -127,7 +128,12 @@ class World:
 
     def farm_worth(self, slug, top, prices):
         """The gil an average kill brings, among the better half of the monsters up to this level."""
-        worth = self.loot(slug, prices)
+        self.prices = prices
+        return self._farm_worth(slug, top, id(prices))
+
+    @functools.lru_cache(maxsize=None)
+    def _farm_worth(self, slug, top, key):
+        worth = self._loot(slug, key)
         found = sorted((worth.get(i, 0) for i in self._prey(slug, top)), reverse=True)
         half = found[:len(found) // 2]
         return sum(half) / len(half) if len(half) > 5 else 0
@@ -144,7 +150,7 @@ class World:
         """The monsters that can drop an item."""
         return {entity for entity, (drops, _) in self._drops(slug).items() if any(i == item for i, _ in drops)}
 
-    @functools.lru_cache(maxsize=48)
+    @functools.lru_cache(maxsize=None)
     def monsters(self, slug):
         """{entity id: name}, leaving out notorious monsters."""
         path = self.dir / f"data/zones/{slug}/mobs.yaml"
@@ -160,7 +166,7 @@ class World:
             found[int(entity)] = name.replace("_", " ")
         return found
 
-    @functools.lru_cache(maxsize=48)
+    @functools.lru_cache(maxsize=None)
     def _drops(self, slug):
         path = self.dir / f"data/zones/{slug}/mobs.yaml"
         data = yaml.load(path.read_text(), Loader) if path.exists() else {}
@@ -170,7 +176,7 @@ class World:
             kinds[name] = ([(d.get("item"), CHANCE.get(d.get("chance"), 0)) for d in drops], template.get("species") in BEASTMEN)
         return {int(k): kinds.get(s.get("template"), ([], False)) for k, s in (data.get("spawns") or {}).items()}
 
-    @functools.lru_cache(maxsize=48)
+    @functools.lru_cache(maxsize=None)
     def _loot(self, slug, key):
         return {k: sum(self.prices.get(i, 0) * c for i, c in drops) + (8 if gil else 0) for k, (drops, gil) in self._drops(slug).items()}
 
@@ -182,7 +188,7 @@ class World:
     def nav(self, slug):
         return Nav(self.navs[slug])
 
-    @functools.lru_cache(maxsize=8192)
+    @functools.lru_cache(maxsize=16384)
     def _ways_out(self, slug, spot):
         """The exits that can be walked to from a spot. Some zones have parts that don't connect."""
         nav = self.nav(slug)

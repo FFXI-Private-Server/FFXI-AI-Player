@@ -8,11 +8,13 @@ When a person tells one of them what the party should do, it passes that on, eve
 leader breaks a tie, and the person hears the outcome.
 """
 import itertools
+import json
 import logging
 import random
 import re
 import struct
 import time
+from pathlib import Path
 
 from .brain import clean
 from .guests import BIG_GROUP
@@ -183,6 +185,7 @@ class Partying:
             self._say_to_party(now, f"{name} needs a party, so I'm leaving to help them. Carry on without me, I'll be back.", (name,), urgency=0)
             self.leave_at = now + 6
         self.crew.asking.pop(name, None)        # they have company now
+        self.brain.tell("note", key=f"helped {name}", seconds=180)
         self.helping = {"name": name, "since": now, "joined": False, "alone": None}
         self._remember(f"went to help {name}")
         self._tell(now, name, "I'm free to join you now. Send me a party invite.", ("invite",))
@@ -259,18 +262,20 @@ class Partying:
 
     def _offer_help(self, now, name, text):
         """Someone nearby is looking for a party: one suitable AI player offers to join."""
-        everyone = self.everyone or self.crew.players
-        crews = {id(p.crew): p.crew for p in everyone}.values()
-        if any(now - crew.offered.get(name, -999) < 300 or name in crew.guests or name in crew.asking for crew in crews):
+        crew = self.crew
+        if now - crew.offered.get(name, -999) < 300 or name in crew.guests or name in crew.asking:
             return
-        free = [p for p in everyone if p.free and p.me.zone == self.me.zone]
-        if not free or not self.c["seekers"].first_to_hear(name, now):
+        free = [p for p in crew.players if p.free and p.me.zone == self.me.zone]
+        if not free:
             return
-        self.crew.offered[name] = now
-        # Those who play alone or in pairs first: then no party has to do without somebody
-        few = [p for p in free if len(p.crew.players) < BIG_GROUP] or [p for p in free if p is not p.crew.leader] or free
-        wanted = [p for p in few if re.search(rf"\b({JOB_WORDS.get(p.me.job, '-')})\b", text, re.I)]
-        random.choice(wanted or few).offer = (name, text)
+        crew.offered[name] = now
+        wanted = [p for p in free if re.search(rf"\b({JOB_WORDS.get(p.me.job, '-')})\b", text, re.I)]
+        one = random.choice(wanted or [p for p in free if p is not crew.leader] or free)
+
+        def offer(now):
+            one.offer = (name, text)
+        # Everyone who heard it bids. Those who play alone or in pairs first: then no party has to do without somebody
+        self.brain.bid(self.answers, offer, f"help {name}", [len(crew.players) >= BIG_GROUP, not wanted, random.random()], unless=[f"helped {name}"])
 
     # ---- passing on what a person wants ----
 
@@ -346,8 +351,7 @@ class Partying:
             needs = f" The {wants[0][1]} costs {wants[0][0]}." if wants else ""
             return self._tell(now, owner, f"Thank you! I have {self.me.gil} gil now.{needs}", (str(self.me.gil), *([str(wants[0][0])] if wants else [])), channel)
         if not other or other not in self.team:
-            city = other.c["city"] if other else "another city"
-            return self._tell(now, owner, f"{name} is with the {city} group, too far away for me to trade. Its own party can give it gil.", (name, city), channel)
+            return self._tell(now, owner, f"{name} isn't in my group, so I can't trade with them. Only their own party can give them gil.", (name,), channel)
         gil = min(amount or self.me.gil, self.me.gil)
         if gil < 1:
             return self._tell(now, owner, f"I would, but I have no gil to give {name}.", (name,), channel)
@@ -359,13 +363,21 @@ class Partying:
         """The owner may ask how the AI players are doing."""
         if not about_others(text, self.name, self.c["ai_names"]):
             return False
-        asked = [p for p in self.everyone if p is not self and re.search(rf"\b{p.name}s?\b", text, re.I) and p.online]
+        asked = [s for n in self.c["ai_names"] if n != self.name and mentions(text, n) and (s := self._last_report(n))]
         if not asked:
             return False
         self.talking_to[owner] = now
-        for p in asked[:3]:
-            self._tell(now, owner, f"{p.name}: level {p.me.level} {p.job_name()}, {p.me.gil} gil, {p.me.hpp}% health, at {p._where()}.", None, channel)
+        for s in asked[:3]:
+            self._tell(now, owner, f"{s['name']}: level {s['level']} {s['job']}, {s['gil']} gil, {s['health']}% health, in {s['zone']}.", None, channel)
         return True
+
+    def _last_report(self, name):
+        """How another AI player was doing within the last minute, or None."""
+        try:
+            path = Path(self.c["data_dir"]) / f"{name}.json"
+            return json.loads(path.read_text()) if time.time() - path.stat().st_mtime < 60 else None
+        except (OSError, ValueError):
+            return None
 
     def _idea_facts(self, trip):
         """What a voter should know about a person's idea."""

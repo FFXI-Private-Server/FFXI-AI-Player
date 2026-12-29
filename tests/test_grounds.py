@@ -20,6 +20,7 @@ CITY = 1
 class Places(unittest.TestCase):
     def setUp(self):
         self.g = Grounds(ZONES, {"city": 1, "field": 2, "tomb": 3, "plateau": 4, "dunes": 5})
+        self.g.people_are({n: 1 for n in range(1, 6)})      # there is a limit only where people are
 
     def ask(self, name, level, now=0, **k):
         return self.g.spot(now, name, level, CITY, **k)
@@ -31,13 +32,22 @@ class Places(unittest.TestCase):
         self.g.leave("p3")
         self.assertEqual(self.ask("p12", 1, 60)["zone"], "field")
 
-    def test_people_get_room(self):
-        for i in range(10):
-            self.ask(f"p{i}", 1, i)
+    def test_a_person_comes_and_goes(self):
+        self.g.people_are({})
+        self.assertEqual({self.ask(f"p{i}", 1, i)["zone"] for i in range(25)}, {"field"})
+        self.assertTrue(all(self.ask(f"p{i}", 1, 30) for i in range(25)))
         self.g.people_are({2: 1})
-        self.assertEqual([bool(self.ask(f"p{i}", 1, 20)) for i in range(10)], [True] * 6 + [False] * 4)      # who came last goes first
-        self.g.people_are({2: 3})
-        self.assertFalse(any(self.ask(f"p{i}", 1, 30) for i in range(10)))
+        self.assertEqual([bool(self.ask(f"p{i}", 1, 60)) for i in range(25)], [True] * MOST + [False] * 15)       # who came last moves on
+        self.g.people_are({})
+        self.assertTrue(all(self.ask(f"p{i}", 1, 90) for i in range(25)))
+
+    def test_they_move_to_another_zone(self):
+        self.g.people_are({})
+        for i in range(15):
+            self.g.held[f"p{i}"] = dict(zone="tomb", pos=[0, 0, 0], since=i, at=0, size=1, level=5)
+        self.g.people_are({3: 2})
+        after = [self.ask(f"p{i}", 5, 20)["zone"] for i in range(15)]
+        self.assertEqual((after[:MOST], set(after[MOST:])), (["tomb"] * MOST, {"field"}))
 
     def test_other_places_from_level_five(self):
         self.assertEqual({self.ask(f"p{i}", 5)["zone"] for i in range(8)}, {"tomb"})

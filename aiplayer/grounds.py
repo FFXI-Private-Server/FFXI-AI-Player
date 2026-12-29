@@ -1,14 +1,13 @@
-"""Hands out places to hunt, so that no zone gets crowded and people always have room.
+"""Hands out places to hunt, so that people always have room.
 
-At most ten AI players hunt in a zone, fewer when people are there. Where it is safe to walk to at its level, and what
+Where people are, at most ten AI players hunt in the zone, and the others move on to another one. Without people there is no limit. Where it is safe to walk to at its level, and what
 suits it, comes from camps.json. A place is for a while: when others are waiting for one, it goes round.
 """
 import random
 import zlib
 from collections import deque
 
-MOST = 10                       # AI players who hunt in one zone
-ROOM = 4                        # so many fewer for each person who is there
+MOST = 10                       # AI players who hunt in a zone where people are
 TURN = 40 * 60                  # how long one keeps its place while others wait
 SILENT = 120                    # after this long without a word, the place is free again
 WAITS = 150                     # how long somebody counts as waiting after asking
@@ -28,7 +27,7 @@ class Grounds:
         self.people = {self.names[n]: count for n, count in crowds.items() if n in self.names}
 
     def limit(self, zone):
-        return max(0, MOST - ROOM * self.people.get(zone, 0))
+        return MOST if self.people.get(zone) else float("inf")
 
     def crowd(self, zone, before=None):
         """AI players with a place there. `before`: only those who came earlier than this one."""
@@ -84,10 +83,10 @@ class Grounds:
             camps = safe or camps
             # Everyone has a taste of their own, which changes as they level
             taste = zlib.crc32(f"{name} {zone} {level // 3}".encode()) % 100 / 25
-            new = 5 if level >= SPREAD_FROM and zone not in self.first else 0
+            new = 12 if level >= SPREAD_FROM and zone not in self.first else 0
             taken = [h["pos"] for h in self.held.values() if h["zone"] == zone]
             camp = min(camps, key=lambda c: (taken.count(c["pos"]), -c["count"] * random.random()))
-            found.append((taste + new - steps * 0.8 - self.crowd(zone) * 0.1, zone, camp))
+            found.append((taste + new - steps * 0.8 - self.crowd(zone) * 0.2, zone, camp))
         return sorted(found, key=lambda f: -f[0])
 
     def spot(self, now, name, level, number, size=1, wanted=None, must=False):

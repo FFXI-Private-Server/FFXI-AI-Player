@@ -88,7 +88,7 @@ Characters are marked with the character variable `AIPlayer`, which keeps them o
 - `keeper.py` starts, watches and restarts the programs. A nursery loads the game's data once and splits off a program per team, so each needs only a few MB of its own.
   Whoever plays alone is a program of their own; pairs and parties share one, because they plan together. `restart NAME` uses the newest code and settings for that team only.
 - `aiplayer/desk.py` runs in the keeper: the queue for the model (people first), who answers when many hear a call, looking people up, and how AI players of different teams in one party are doing.
-- `aiplayer/grounds.py` hands out places to hunt: at most ten AI players in a zone, four fewer for each person there. It picks places that suit their level and are safe to walk to, and from level 5
+- `aiplayer/grounds.py` hands out places to hunt: at most ten AI players in a zone where a person is, no limit elsewhere. It picks places that suit their level and are safe to walk to, and from level 5
   prefers other areas and dungeons to the first fields. When others wait, a place is for 40 minutes. Without one they are in town.
 - `more.json` has most of the players (`roster.py 1000` invents more; then `setup.py`). In `config.toml`, a `[[players]]` part can have settings of its own, such as `model`.
 

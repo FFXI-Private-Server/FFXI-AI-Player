@@ -82,3 +82,24 @@ roam = true
 city = "Windurst"
 home = "windurst_woods"
 zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]
+
+[[groups]]
+name = "San d'Oria party 2"
+city = "San d'Oria"
+leader = "[AI]Heletta"
+home = "southern_san_doria"
+zones = ["southern_san_doria", "northern_san_doria", "port_san_doria", "west_ronfaure", "east_ronfaure", "la_theine_plateau", "valkurm_dunes"]
+
+[[groups]]
+name = "Bastok party 2"
+city = "Bastok"
+leader = "[AI]Ugzek"
+home = "bastok_mines"
+zones = ["bastok_mines", "bastok_markets", "port_bastok", "south_gustaberg", "north_gustaberg", "konschtat_highlands", "valkurm_dunes"]
+
+[[groups]]
+name = "Windurst party 2"
+city = "Windurst"
+leader = "[AI]Dzamih"
+home = "windurst_woods"
+zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]

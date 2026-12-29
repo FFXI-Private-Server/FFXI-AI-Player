@@ -139,6 +139,7 @@ class Keeper:
         self.config = run.read_config()
         self.teams = in_order(self.config)
         self.stopped = set(json.loads(STOPPED.read_text())) if STOPPED.exists() else set()
+        self.asked_for = set()
         self.closing, self.nursery, self.short = asyncio.Event(), None, False
 
     async def run(self):
@@ -178,9 +179,16 @@ class Keeper:
     def _next(self):
         """The next team to start: in the order of the config, so those who play in parties first."""
         now = time.monotonic()
-        if sum(len(t.names) for t in self.teams.values() if t.pid) >= self.config.get("most_playing", 9999):
-            return None
-        return next((t for key, t in self.teams.items() if not t.pid and key not in self.stopped and now >= t.not_before), None)
+        return next((t for key, t in self._due().items() if not t.pid and now >= t.not_before), None)
+
+    def _due(self):
+        """The teams that should be playing: the first ones up to most_playing, always the same, and whoever was started by name."""
+        due, players = {}, 0
+        for key, t in self.teams.items():
+            players += len(t.names)
+            if (players <= self.config.get("most_playing", 9999) or key in self.asked_for) and key not in self.stopped:
+                due[key] = t
+        return due
 
     def _start(self, team):
         try:
@@ -254,7 +262,8 @@ class Keeper:
     async def do_restart(self, names):
         self._reload()
         everyone = names == ["all"]
-        chosen = self.teams if everyone else self._find(names)
+        chosen = self._due() if everyone else self._find(names)
+        self.asked_for |= set() if everyone else set(chosen)
         self.stopped -= set(chosen)
         self._note_stopped()
         if everyone:
@@ -272,6 +281,7 @@ class Keeper:
 
     async def do_stop(self, names):
         chosen = self._find(names)
+        self.asked_for -= set(chosen)
         self.stopped |= set(chosen)
         self._note_stopped()
         for t in chosen.values():
@@ -281,6 +291,7 @@ class Keeper:
     async def do_start(self, names):
         self._reload()
         chosen = self._find(names)
+        self.asked_for |= set(chosen)
         self.stopped -= set(chosen)
         self._note_stopped()
         return "Starting " + ", ".join(n for t in chosen.values() for n in t.names) + "."
@@ -296,7 +307,7 @@ class Keeper:
         playing = [r for r in reports.values() if now - r["at"] < 60]
         grounds = self.desk.grounds
         crowd = {z: grounds.crowd(z) for z in {h["zone"] for h in grounds.held.values()}}
-        pending = sum(len(t.names) for k, t in self.teams.items() if not t.pid and k not in self.stopped)
+        pending = sum(len(t.names) for t in self._due().values() if not t.pid)
         return (f"{len(playing)} playing, {pending} still to start{' (short of memory)' if self.short else ''}, {sum(len(self.teams[k].names) for k in self.stopped if k in self.teams)} stopped\n"
                 f"{sum(crowd.values())} have a place to hunt, {len(grounds.waiting)} wait for one; {self.desk.questions.qsize()} questions waiting for the model\n"
                 + "\n".join(f"{n:4} {z}" + (f"  ({grounds.people[z]} people)" if grounds.people.get(z) else "") for z, n in sorted(crowd.items(), key=lambda c: -c[1])))

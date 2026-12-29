@@ -1,6 +1,6 @@
 # AI players
 
-A thousand characters that log in to the game server like ordinary players, level up and chat with people. Eighteen play in three parties of six;
+150 characters (with 850 more in reserve) that log in to the game server like ordinary players, level up and chat with people. Eighteen play in three parties of six;
 the others go around alone or with one friend, and team up only with people.
 Plain code plays the game. A free model on this machine (Ollama) does the talking and voting. They all share one model and one queue,
 where questions from people go first; each has its own personality, memory and conversations.

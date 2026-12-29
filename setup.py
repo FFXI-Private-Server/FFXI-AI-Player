@@ -187,7 +187,7 @@ def main():
         values = dict(name=name, city=city, job=job, login=login, password=password, persona=persona)
         if roams:
             pair, *area = roams
-            values |= dict(group=" ".join([city, "roamers", *map(str, area)]), pair=pair or "")
+            values |= dict(group=f"{city} {pair}") if str(pair).startswith("party ") else dict(group=" ".join([city, "roamers", *map(str, area)]), pair=pair or "")
         text += block("players", values)
     tomllib.loads(text)
     print(len(new), "new players")

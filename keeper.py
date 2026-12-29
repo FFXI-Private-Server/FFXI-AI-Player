@@ -114,7 +114,14 @@ def newest_code():
 def in_order(config):
     """The teams as the config lists the players: parties first, then all cities mixed, so that no city fills up before the others."""
     place = {p["name"]: i for i, p in enumerate(config["players"])}
-    return {k: Team(m) for k, m in sorted(run.teams(config).items(), key=lambda t: (len(t[1]) < 6, min(place[m["name"]] for m in t[1])))}
+    city = {p["name"]: p["city"] for p in config["players"]}
+    teams = sorted(run.teams(config).items(), key=lambda t: (len(t[1]) < 6, min(place[m["name"]] for m in t[1])))
+    so_far, turn = {}, {}
+    for key, members in teams:
+        home = city[members[0]["name"]]
+        so_far[home] = so_far.get(home, 0) + len(members)
+        turn[key] = (len(members) < 6, so_far[home])
+    return {k: Team(m) for k, m in sorted(teams, key=lambda t: turn[t[0]])}
 
 
 # ---- the keeper ----

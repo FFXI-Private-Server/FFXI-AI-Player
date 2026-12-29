@@ -44,6 +44,9 @@ class Places(unittest.TestCase):
         self.assertEqual({tuple(h["pos"]) for h in self.g.held.values()}, {(0, 0, 0)})      # not past the level 30 monsters
         self.assertEqual(self.ask("low", 1)["zone"], "field")
 
+    def test_beginners_stay_near_the_cities(self):
+        self.assertEqual({(g or {}).get("zone") for g in (self.ask(f"p{i}", 4) for i in range(14))}, {"field", None})
+
     def test_safe_places_first(self):
         about = {"typical": 5, "next": ["city"], "camps": [camp(4, 6, 0, city=5), camp(4, 6, 90, city=3)]}
         g = Grounds({"city": {"typical": 0, "next": ["field"], "camps": []}, "field": about}, {"city": 1, "field": 2})

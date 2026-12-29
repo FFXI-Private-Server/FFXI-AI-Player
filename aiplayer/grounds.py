@@ -12,7 +12,7 @@ ROOM = 4                        # so many fewer for each person who is there
 TURN = 40 * 60                  # how long one keeps its place while others wait
 SILENT = 120                    # after this long without a word, the place is free again
 WAITS = 150                     # how long somebody counts as waiting after asking
-SPREAD_FROM = 5                 # from this level they would rather see something else than the first fields
+SPREAD_FROM = 5                 # below this level they stay in the fields outside the cities; from then on they would rather see something else
 
 
 class Grounds:
@@ -63,7 +63,7 @@ class Grounds:
         found = []
         brave = level + (6 if size > 2 else 0)
         for zone, (steps, before) in self._roads(start, level).items():
-            if only and zone != only:
+            if only and zone != only or level < SPREAD_FROM and zone not in self.first:
                 continue
             risks = {id(c): min(c["ways"].values()) if before is None else c["ways"].get(before, 999) for c in self.zones[zone]["camps"] if self.suits(c, level, size)}
             camps = [c for c in self.zones[zone]["camps"] if risks.get(id(c), 999) <= brave]

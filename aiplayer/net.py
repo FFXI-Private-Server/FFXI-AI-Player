@@ -2,7 +2,7 @@
 
 Only the packet types in ALLOWED can ever be sent. Everything that could move gil or items to
 another player (bazaar, sending mail, dropping items) is left out. Mail can only be received, and trading
-with NPCs only works with those of a mission. Things can be put on the auction house, for prices from
+with NPCs only works with those of a mission. Only the shopkeepers (seller.py) have a bazaar, for the prices in sellers.json. Things can be put on the auction house, for prices from
 catalogue.json (see town.py). The one exception is gil, and only to the other AI players, checked by character number
 rather than by name. No chat message, bug or AI answer can make a character give a person anything.
 Ordinary shops are allowed, and "talk" only works on the shopkeepers in catalogue.json.
@@ -47,7 +47,7 @@ class Refused(Exception):
     """The character tried to do something it is never allowed to do."""
 
 
-def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, trading_with=None):
+def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, trading_with=None, prices=()):
     if (kind, bytes(body)) == TRADE_CANCEL:
         return
     if kind == TRADE_REQUEST and struct.unpack_from("<I", body)[0] in friends:
@@ -60,6 +60,10 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         return
     if kind in (TRADE_REQUEST, TRADE_ANSWER, TRADE_OFFER):
         raise Refused("only gil is traded, and only with the other AI players")
+    if prices and kind in (0x109, 0x10A, 0x10B):
+        if kind == 0x10A and struct.unpack_from("<I", body, 4)[0] not in (0, *prices):
+            raise Refused("bazaar prices come from the price list")
+        return
     if kind not in ALLOWED:
         raise Refused(f"packet {kind:#05x} is never sent")
     if kind == 0x01A and struct.unpack_from("<H", body, 6)[0] not in ALLOWED_ACTIONS:
@@ -202,6 +206,7 @@ class Connection:
     vendors = frozenset()  # the only entities it may talk to
     friends = frozenset()  # character numbers of the AI players, the only ones it may trade with
     asked_by = trading_with = None
+    prices = ()                         # what a shopkeeper may ask, nobody else has a bazaar
 
     def _watch_trade(self, kind, part):
         """Who the server says the current trade is with."""
@@ -254,7 +259,7 @@ class Connection:
 
     def send(self, kind, body=b""):
         """Queues a packet for the next flush."""
-        check_allowed(kind, body, self.char_id, self.vendors, self.friends, self.asked_by, self.trading_with)
+        check_allowed(kind, body, self.char_id, self.vendors, self.friends, self.asked_by, self.trading_with, self.prices)
         self.waiting.append([None, packet(kind, body)])
 
     def flush(self):

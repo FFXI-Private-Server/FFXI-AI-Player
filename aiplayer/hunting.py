@@ -66,7 +66,13 @@ class Hunting:
     def _to_camp(self, now):
         """True once it is at its camp. Otherwise takes the next step towards it."""
         zone, pos = self.spot["zone"], self.spot["pos"]
-        if not pos or self.nav_zone != zone:
+        if pos and self.nav_zone != zone:
+            door = self.spot.get("doors", {}).get(self.nav_zone)
+            if door:
+                return self._travel(zone, pos, door)
+            via = self.spot.get("via")
+            return self._travel(via) and False if via in self.world.exits else self._travel(zone, pos)
+        if not pos:
             return self._travel(zone, pos)
         if distance(self.me.pos, pos) < CAMP and self.nav.there_and_back(self.me.pos, pos):
             return True
@@ -99,6 +105,12 @@ class Hunting:
         if self.heard and self._travel(self.c["home"]):
             self._wander(60)
             self.busy_until = now + random.uniform(20, 90)
+
+    def _fell(self):
+        """Knocked out: the desk finds it a safer place. With people, they decide where to go."""
+        if self.spot and not self._with_people() and (self.crew.leader is self or self.benched):
+            self.brain.tell("fell", name=self._spot_name(), level=self._team_level() if self.team else self.me.level)
+            self.spot, self.next_ask = None, 0.0
 
     def _someones(self, monster):
         """Is a person hunting right there? Then it is theirs."""

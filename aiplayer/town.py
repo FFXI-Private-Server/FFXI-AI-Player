@@ -126,25 +126,35 @@ class Town:
             trip.done.add(self.name)
         return True
 
+    def _empty_mailbox(self, wanted, room=lambda: True):
+        """Takes what is in the mail from these senders. It holds eight things at a time; more may be waiting behind those."""
+        self.send(MAIL, mail(MAIL_OPEN))
+        yield 1.0
+        for _ in range(5):
+            self.mailbox, self.new_mail, taken = {}, 0, 0
+            self.send(MAIL, mail(MAIL_LOOK, 1))
+            yield 1.0
+            self.send(MAIL, mail(MAIL_CHECK, 1))
+            yield 1.5
+            for slot in [s for s in range(8) if s not in self.mailbox][:self.new_mail]:
+                self.send(MAIL, mail(MAIL_RECEIVE, 1, slot, 1))
+                yield 0.8
+            for slot in [s for s, sender in self.mailbox.items() if wanted(sender)]:
+                if not room():
+                    break
+                self.send(MAIL, mail(MAIL_TAKE, 1, slot))
+                taken += 1
+                yield 0.8
+            if taken < 8:
+                break
+        self.send(MAIL, mail(MAIL_CLOSE))
+        yield 1.0
+
     def _auction_steps(self):
         me = self.me
         # The mail first: gil from earlier sales, which also pays the fees
-        self.mailbox, self.new_mail = {}, 0
         before = me.gil
-        self.send(MAIL, mail(MAIL_OPEN))
-        yield 1.0
-        self.send(MAIL, mail(MAIL_LOOK, 1))
-        yield 1.0
-        self.send(MAIL, mail(MAIL_CHECK, 1))
-        yield 1.5
-        for slot in [s for s in range(8) if s not in self.mailbox][:self.new_mail]:
-            self.send(MAIL, mail(MAIL_RECEIVE, 1, slot, 1))
-            yield 0.8
-        for slot in [s for s, sender in self.mailbox.items() if sender.startswith("AH")]:
-            self.send(MAIL, mail(MAIL_TAKE, 1, slot))
-            yield 0.8
-        self.send(MAIL, mail(MAIL_CLOSE))
-        yield 1.0
+        yield from self._empty_mailbox(lambda sender: sender.startswith("AH"))
         if me.gil > before:
             log.info("%d gil from the auction house", me.gil - before)
             self.counts["auction_gil"] += me.gil - before

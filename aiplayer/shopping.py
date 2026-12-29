@@ -11,6 +11,7 @@ import random
 import re
 import struct
 import time
+from types import SimpleNamespace as NS
 
 from .brain import clean
 from .nav import distance
@@ -648,6 +649,8 @@ class Shopping:
     def _accept_gil(self, now):
         """A teammate opened a trade."""
         other = next((p for p in self.team if p.gift and p.gift[0] is self and p.me.id == self.net.asked_by), None)
+        if not other and self.visit and self.net.asked_by == self.visit["number"]:
+            other = NS(name=self.visit["name"], me=NS(id=self.visit["number"]))     # a shopkeeper of its nation
         if not other or self.gift:
             return self.send(*TRADE_CANCEL)
         self.gift = [other, 0, "open", now]
@@ -669,6 +672,8 @@ class Shopping:
                         self.report = (self.give_order["owner"], self.give_order["channel"], f"Done, I gave {other.name} {gil} gil.", (other.name, str(gil)))
                     self.give_order = None
                     other.next_check = self.crew.next_errand = 0.0      # it may have enough now
+            elif self.visit and other.me.id == self.visit["number"]:
+                self._visit_over(helped=True)
             self._gift_over()
         elif state not in (0, 2, 3):
             log.info("the trade with %s was called off (%d)", other.name, state)

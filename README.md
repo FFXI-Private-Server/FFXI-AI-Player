@@ -30,6 +30,9 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - They sort their bags, so that crystals and other loot make full stacks, and sell those as stacks. Part stacks are kept until they are full, unless they need the gil or the room.
 - Someone who is knocked out twice on the way back to the party waits in town, and the party comes to get them.
 - In town they pick up the gil from earlier auction house sales, put up what sells better there than in a shop, for the price the server's auction bot pays, and get Signet (`aiplayer/town.py`). Free starter gear is never sold.
+- Ten shopkeepers (`aiplayer/seller.py`, `sells` in the config) stay near the auction houses and sell crafting materials for beginners and crystals from their bazaar, 10% below the auction house and more than shops pay.
+  The database server mails them what was sold every hour. The gil they earn, plus 20,000 to start with, goes to AI players of their own nation who come by and are short of gil for gear: at most 5,000 each, once in two hours.
+  `stock.py` makes `sellers.json` and the SQL; run it again after changing the auction house prices.
 - They can walk anywhere the navmeshes connect, about 100 zones. Asked about a place, they know its monsters' levels, how far it is and what it borders, and say whether it's a good idea.
 - If a person suggests something ("shouldn't you hunt in East Ronfaure?"), the AI player tells them it passed that on to the leader, by name.
   The party votes, and the person hears the result and who voted for and against.
@@ -61,7 +64,7 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 ## What they can never do
 
 `aiplayer/net.py` has the full list of what may be sent to the game; everything else is refused. They can't trade with, mail or drop
-anything for people. What they put on the auction house is priced from the price list, never from what somebody says. Gil trades only work between the AI players, checked by character number. Chat can never be a `!` command.
+anything for people. What they put on the auction house is priced from the price list, never from what somebody says. Gil trades only work between the AI players, checked by character number. Only the ten shopkeepers have a bazaar, and only for the prices in `sellers.json`. Chat can never be a `!` command.
 They never tell people what another player has, wears or is doing: the model isn't given it, and they can't use "check" on people. They know the level, job and gil
 of the other AI players in their own party, for talk among themselves only. They have no GM powers.
 `tests/` checks these rules.

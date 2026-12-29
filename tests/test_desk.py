@@ -54,6 +54,57 @@ class Together(unittest.TestCase):
             self.lines[i].bid(done, i, key, s, wait=0.1, **k)
         return sorted(tag[1] for tag, won in (done.get(timeout=3) for _ in scores) if won)
 
+    def test_gil_for_gear_only_within_a_nation(self):
+        """A player short of gil walks to a shopkeeper of its nation, who starts the trade. Shopkeepers of other nations are never told."""
+        from aiplayer.seller import Seller
+        from aiplayer.shopping import Shopping
+
+        class P(Seller, Shopping):
+            def __init__(self, name, id, city, gil, line):
+                self.name, self.c, self.nav_zone, self.brain, self.answers = name, {"city": city, "friends": set()}, "town", line, queue.Queue()
+                self.me = NS(id=id, index=id, gil=gil, pos=(0.0, 0.0, 0.0), entities={}, party_others=[])
+                self.world, self.memory, self.sent, self.crew, self.team = NS(monsters=lambda z: {}), {}, [], NS(trip=None, next_trip=9.0), []
+                self.net, self.gift, self.give_order, self.path = NS(asked_by=None), None, None, []
+                self.counts, self.crew.next_errand = {"gil_shared": 0}, 0.0
+                self._with_people, self._remember, self._keep = (lambda: False), (lambda *a: None), self.memory.__setitem__
+
+            def send(self, kind, body=b""):
+                self.sent.append(kind)
+        poor, own, other = P("poor", 1, "A", 10, self.lines[0]), P("own", 2, "A", 900, self.lines[1]), P("other", 3, "B", 9000, self.lines[2])
+        poor._short_for_gear = lambda: 300
+        for a in (poor, own, other):
+            a.me.entities = {b.me.id: NS(id=b.me.id, index=b.me.id, player=True, name=b.name, pos=b.me.pos) for b in (poor, own, other) if b is not a}
+        now = time.monotonic()
+        ask = lambda s: self.lines[1].request(s.answers, ("customer",), "shopkeeper", name=s.name, number=s.me.id, city=s.c["city"], zone="town", pos=s.me.pos, gil=s.me.gil)
+        for s in (own, other):
+            ask(s)
+            self.assertIsNone(s.answers.get(timeout=3)[1])
+        self.assertFalse(poor._see_seller(now, 0.3))
+        (_, gil), found = poor.answers.get(timeout=3)
+        self.assertEqual((gil, found["name"]), (300, "own"))
+        poor._got_seller(now, gil, found)
+        poor.next_ask_desk = 0.0
+        self.assertTrue(poor._see_seller(now, 0.3))
+        time.sleep(0.1)
+        ask(other)
+        self.assertIsNone(other.answers.get(timeout=3)[1])
+        ask(own)
+        own._got_customer(now, own.answers.get(timeout=3)[1])
+        self.assertEqual((own.sent, own.gift[1], own.c["friends"]), ([0x032], 300, {1}))
+        # The trade itself
+        poor.net.asked_by = 2
+        poor._accept_gil(now)
+        own.on_trade_state(now, 1, 0)
+        own._pool(now + 1.1)
+        poor.on_trade_offer(now, 300, 0xFFFF)
+        self.assertTrue(poor._see_seller(now + 1.6, 0.3))
+        own._pool(now + 2.7)
+        self.assertEqual((own.sent, poor.sent), ([0x032, 0x034, 0x033], [0x033, 0x033]))
+        for a, b in ((own, poor), (poor, own)):
+            a.on_trade_state(now + 3, b.me.id, 9)
+        self.assertEqual((poor.visit, poor.gift, own.gift, own.counts["gil_shared"]), (None, None, None, 300))
+        self.assertIn("helped", poor.memory)
+
     def test_the_best_bid_wins_once(self):
         self.assertEqual(self.bids("a", [[1, 5], [0, 9], [0, 3]]), [2])
         self.assertEqual(self.bids("a", [[0, 0]]), [])          # taken for a while

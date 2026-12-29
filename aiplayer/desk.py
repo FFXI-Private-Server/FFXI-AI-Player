@@ -29,6 +29,7 @@ class Desk:
         self.bids, self.taken, self.notes = {}, {}, {}      # key -> bids so far; key -> until; note -> until
         self.peers, self.reports, self.looked = {}, {}, {}
         self.tasks = set()
+        self.sellers, self.customers = {}, {}       # shopkeepers, and who stands in front of one and needs gil for gear
 
     async def serve(self, path):
         self.questions = asyncio.PriorityQueue()
@@ -61,6 +62,10 @@ class Desk:
                     self.notes[m["key"]] = time.monotonic() + m["seconds"]
                 elif m["op"] == "leave spot":
                     self.grounds.leave(m["name"])
+                elif m["op"] == "at seller":
+                    self.customers[m["name"]] = m | {"at": time.monotonic()}
+                elif m["op"] == "fell":
+                    self.grounds.fell(time.monotonic(), m["name"], m["level"])
                 else:
                     self._later(self._answer(m, writer))
         except (ConnectionError, ValueError, KeyError) as e:
@@ -133,6 +138,23 @@ class Desk:
 
     async def _spot(self, m, writer):
         return self.grounds.spot(time.monotonic(), m["name"], m["level"], m["zone"], m["size"], m.get("zone_wanted"), m.get("must", False))
+
+    # ---- gil for gear, from the shopkeepers to others of their nation ----
+
+    async def _shopkeeper(self, m, writer):
+        """A shopkeeper says where it is. The answer is a customer waiting for gil, once."""
+        now = time.monotonic()
+        self.sellers[m["name"]] = m | {"at": now}
+        self.customers = {n: c for n, c in self.customers.items() if now - c["at"] < 12}
+        name = next((n for n, c in self.customers.items() if c["seller"] == m["name"]), None)
+        return self.customers.pop(name) if name else None
+
+    async def _seller(self, m, writer):
+        """A shopkeeper of this nation in this zone who has the gil."""
+        now = time.monotonic()
+        found = [s for s in self.sellers.values() if now - s["at"] < 60 and s["city"] == m["city"] and s["zone"] == m["zone"] and s["gil"] >= m["gil"]]
+        best = max(found, key=lambda s: s["gil"], default=None)
+        return best and {k: best[k] for k in ("name", "number", "zone", "pos")}
 
     # ---- the database ----
 

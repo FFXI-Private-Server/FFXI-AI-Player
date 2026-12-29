@@ -2,6 +2,7 @@
 
 Where people are, at most ten AI players hunt in the zone, and the others move on to another one. Without people there is no limit. Where it is safe to walk to at its level, and what
 suits it, comes from camps.json. A place is for a while: when others are waiting for one, it goes round.
+Who was knocked out goes somewhere else until it is stronger, and where many were, nobody of that level goes for a while.
 """
 import random
 import zlib
@@ -11,6 +12,9 @@ MOST = 10                       # AI players who hunt in a zone where people are
 TURN = 40 * 60                  # how long one keeps its place while others wait
 SILENT = 120                    # after this long without a word, the place is free again
 WAITS = 150                     # how long somebody counts as waiting after asking
+STRONGER = 2                    # levels to gain before it tries again where it was knocked out
+AVOIDED, HOUR = 6 * 3600, 3600
+MANY = 3                        # so many knocked out at one place in an hour: too dangerous for others like them too
 SPREAD_FROM = 5                 # below this level they stay in the fields outside the cities; from then on they would rather see something else
 
 
@@ -19,6 +23,7 @@ class Grounds:
         """`zones`: camps.json. `numbers`: {zone: its number}"""
         self.zones, self.names = zones, {n: z for z, n in numbers.items()}
         self.held, self.waiting, self.people, self.roads = {}, {}, {}, {}
+        self.fallen = []                # (who, when, level, zone, pos) of the place it hunted at or was going to
         self.promised = {}              # {zone: (party, its size, when)}: those who came last make room for it
         towns = {z for z, about in zones.items() if not about["typical"]}
         self.first = {n for t in towns for n in zones[t]["next"] if n in zones and 0 < zones[n]["typical"] <= 6}     # the fields outside the cities
@@ -42,6 +47,20 @@ class Grounds:
         self.promised = {z: p for z, p in self.promised.items() if p[0] != name}
         self.held.pop(name, None)
         self.waiting.pop(name, None)
+
+    def fell(self, now, name, level):
+        """It was knocked out at its place, or on the way there."""
+        mine = self.held.get(name)
+        self.fallen = [f for f in self.fallen if now - f[1] < AVOIDED]
+        if mine and mine["pos"] and not any(f[0] == name and now - f[1] < 60 for f in self.fallen):
+            self.fallen.append((name, now, level, mine["zone"], tuple(mine["pos"])))
+            self.leave(name)
+
+    def too_dangerous(self, now, name, level, zone, camp):
+        near = [f for f in self.fallen if f[3] == zone and level < f[2] + STRONGER and now - f[1] < AVOIDED]
+        own = [f for f in near if f[0] == name]
+        here = [f for f in near if f[4] == tuple(camp["pos"])]
+        return len(own) > 1 or any(f in here for f in own) or len({f[0] for f in here if now - f[1] < HOUR}) >= MANY
 
     def leave_queue(self, name):
         self.waiting.pop(name, None)
@@ -68,14 +87,21 @@ class Grounds:
             return level - 3 <= camp["low"] <= level + 4 and level <= camp["high"] <= level + 6
         return level - 6 <= camp["low"] <= level and level - 3 <= camp["high"] <= level + 2
 
-    def _choices(self, name, level, start, size, only=None):
-        """[(how good, zone, camp)]"""
+    def _choices(self, now, name, level, start, size, only=None):
+        """[(how good, zone, camp)]: safe places, or if there are none for this level, the least dangerous ones."""
+        for more in (0, 2, 4):
+            found = self._places(now, name, level, start, size, only, level + (4 if size > 2 else -1) + more)
+            if found:
+                break
+        return found
+
+    def _places(self, now, name, level, start, size, only, brave):
         found = []
-        brave = level + (6 if size > 2 else 0)
         for zone, (steps, before) in self._roads(start, level).items():
             if only and zone != only or level < SPREAD_FROM and zone not in self.first:
                 continue
-            risks = {id(c): min(c["ways"].values()) if before is None else c["ways"].get(before, 999) for c in self.zones[zone]["camps"] if self.suits(c, level, size)}
+            risks = {id(c): min(c["ways"].values()) if before is None else c["ways"].get(before, 999) for c in self.zones[zone]["camps"]
+                     if self.suits(c, level, size) and not self.too_dangerous(now, name, level, zone, c)}
             camps = [c for c in self.zones[zone]["camps"] if risks.get(id(c), 999) <= brave]
             if not camps:
                 continue
@@ -86,8 +112,13 @@ class Grounds:
             new = 12 if level >= SPREAD_FROM and zone not in self.first else 0
             taken = [h["pos"] for h in self.held.values() if h["zone"] == zone]
             camp = min(camps, key=lambda c: (taken.count(c["pos"]), -c["count"] * random.random()))
-            found.append((taste + new - steps * 0.8 - self.crowd(zone) * 0.2, zone, camp))
+            found.append((taste + new - steps * 0.8 - self.crowd(zone) * 0.2, zone, camp, before))
         return sorted(found, key=lambda f: -f[0])
+
+    @staticmethod
+    def _directions(place):
+        """What the player needs to know. `via`: the zone to come from. `doors`: {zone: the zone line to take there}"""
+        return dict(zone=place["zone"], pos=place["pos"], via=place.get("via"), doors=place.get("doors") or {})
 
     def spot(self, now, name, level, number, size=1, wanted=None, must=False):
         """{"zone", "pos"} for a player or a party that is in this zone, or None when all is full. The same again as long as it may stay.
@@ -114,21 +145,21 @@ class Grounds:
             others = any(k != name and abs(w[1] - level) <= 3 for k, w in self.waiting.items())
             if not outgrown and (now - mine["since"] < TURN or not others):
                 mine.update(at=now, size=size, level=level)
-                return dict(zone=mine["zone"], pos=mine["pos"])
+                return self._directions(mine)
         self.held.pop(name, None)
         start = self.names.get(number)
         if start in self.zones:
             turn_over = mine and now - mine["since"] >= TURN
-            choices = [c for c in self._choices(name, level, start, size) if not (beginners and c[1] in self.first)]
-            for _, zone, camp in choices:
+            choices = [c for c in self._choices(now, name, level, start, size) if not (beginners and c[1] in self.first)]
+            for _, zone, camp, before in choices:
                 if self.crowd(zone) + size <= self.room(zone, size) and not (turn_over and zone == mine["zone"]):
-                    self.held[name] = dict(zone=zone, pos=camp["pos"], since=now, at=now, size=size, level=level)
+                    self.held[name] = dict(zone=zone, pos=camp["pos"], via=before, doors=camp.get("doors"), since=now, at=now, size=size, level=level)
                     self.leave_queue(name)
-                    return dict(zone=zone, pos=camp["pos"])
+                    return self._directions(self.held[name])
             if size > 2:
                 parties = lambda zone: sum(h["size"] for h in self.held.values() if h["zone"] == zone and h["size"] > 2)
                 old = next((z for z, p in self.promised.items() if p[0] == name), None)
-                zone = next((z for _, z, _ in sorted(choices, key=lambda c: c[1] != old) if self.promised.get(z, (name,))[0] == name and parties(z) + size <= self.limit(z)), None)
+                zone = next((z for _, z, _, _ in sorted(choices, key=lambda c: c[1] != old) if self.promised.get(z, (name,))[0] == name and parties(z) + size <= self.limit(z)), None)
                 self.promised = {z: p for z, p in self.promised.items() if p[0] != name}
                 if zone:
                     self.promised[zone] = (name, size, now)

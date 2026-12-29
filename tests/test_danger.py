@@ -47,7 +47,8 @@ class Odds(unittest.TestCase):
             self.assertFalse(too_dangerous(who, foes), foes)
 
     def test_run(self):
-        for who, foes in ((SIX, [(18, 100, False)]), (SIX, [(10, 100, False)] * 9), ([(10, 100)], [(10, 100, False)] * 2), ([(10, 100)], [(12, 100, False)]), ([(10, 25)] * 6, [(14, 100, False)] * 2)):
+        for who, foes in ((SIX, [(18, 100, False)]), (SIX, [(10, 100, False)] * 9), ([(10, 100)], [(10, 100, False)] * 2), ([(10, 100)], [(12, 100, False)]), ([(10, 25)] * 6, [(14, 100, False)] * 2),
+                          ([(10, 35)], [(9, 80, False)])):       # alone and nearly down, against something a little weaker
             self.assertTrue(too_dangerous(who, foes), foes)
 
 

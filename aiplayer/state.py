@@ -62,7 +62,7 @@ class State:
     index: int = 0
     pos: tuple = (0.0, 0.0, 0.0)
     dir: int = 0
-    speed: float = 5.0
+    speed: float = 6.3                  # yalms a second: a tenth of BASE_SPEED in the server's map.lua
     hp: int = 1
     hpp: int = 100
     mp: int = 0

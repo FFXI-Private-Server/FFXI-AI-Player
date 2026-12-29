@@ -1,4 +1,5 @@
 """What the AI players can never do. Run: .venv/bin/python -m unittest discover tests"""
+import json
 import struct
 import sys
 import unittest
@@ -47,6 +48,26 @@ class Rules(unittest.TestCase):
         for kind in (0x028, 0x036, 0x04D, 0x04E, 0x106, 0x109, 0x10A):  # drop, NPC trade, delivery, auction, bazaar
             self.refused(kind, bytes(16))
         self.refused(0x037, struct.pack("<IIHBxI", PERSON, 0, 1, 1, 0))
+
+    def test_bazaar_only_for_list_prices(self):
+        price = lambda gil: struct.pack("<B3xI", 5, gil)
+        for kind in (0x109, 0x10A, 0x10B):
+            self.refused(kind, bytes(8))
+            self.allowed(kind, bytes(8), prices={300})
+        self.allowed(0x10A, price(300), prices={300})
+        self.refused(0x10A, price(1), prices={300})
+        self.refused(0x106, bytes(8), prices={300})
+
+    def test_price_list(self):
+        from aiplayer.seller import stock
+        prices, sellers = stock()
+        shop = json.loads((Path(__file__).resolve().parent.parent / "catalogue.json").read_text())["sell"]
+        self.assertEqual(len(sellers), 10)
+        for item, price in prices.items():
+            self.assertGreater(price, 1.05 * shop.get(str(item), 0))
+        for s in sellers.values():
+            self.assertLessEqual(len(s["goods"]), 20)
+            self.assertTrue(set(s["goods"]) <= set(prices))
 
     def test_only_shopkeepers_are_talked_to(self):
         self.allowed(0x01A, struct.pack("<IHH4I", SHOP, 1, 0, 0, 0, 0, 0))

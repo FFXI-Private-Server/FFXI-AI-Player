@@ -40,7 +40,9 @@ def too_dangerous(party, foes):
     if not party or not foes:
         return False
     base = max(level for level, _ in party)
-    ours = MARGIN * sum(PER_LEVEL ** (level - base) * (0.4 + 0.6 * health / 100) for level, health in party)
+    # Someone who is nearly down still counts for the others, but alone there is nobody to finish the fight
+    least = 0.4 if len(party) > 1 else 0.0
+    ours = MARGIN * sum(PER_LEVEL ** (level - base) * (least + (1 - least) * health / 100) for level, health in party)
     theirs = sum(PER_LEVEL ** (level - base) * max(health, 20) / 100 * (2 if notorious else 1) for level, health, notorious in foes)
     return theirs > ours
 
@@ -125,6 +127,7 @@ class Danger:
         """Takes everyone nearby along. False if there is no way out."""
         line = self._way_to_run(foes)
         if not line:
+            log.info("can't win this, but there is no way out")
             self.stand_until = now + 30
             return False
         fellows = self._fellows()

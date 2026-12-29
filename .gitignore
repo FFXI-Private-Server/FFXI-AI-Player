@@ -6,3 +6,4 @@ config.toml
 data/
 catalogue.json
 config.new
+config.toml.*

@@ -64,8 +64,35 @@ class Places(unittest.TestCase):
         about = {"typical": 5, "next": ["city"], "camps": [camp(4, 6, 0, city=5), camp(4, 6, 90, city=3)]}
         g = Grounds({"city": {"typical": 0, "next": ["field"], "camps": []}, "field": about}, {"city": 1, "field": 2})
         self.assertEqual({g.spot(0, f"p{i}", 5, 1)["pos"][0] for i in range(5)}, {90})
-        about["camps"][1]["ways"]["city"] = about["camps"][0]["ways"]["city"] = 6
-        self.assertIsNone(g.spot(0, "late", 5, 1))
+        about["camps"][0]["ways"]["city"], about["camps"][1]["ways"]["city"] = 9, 6
+        self.assertEqual(g.spot(0, "late", 5, 1)["pos"][0], 90)     # nothing is safe: the least dangerous one
+        about["camps"][1]["ways"]["city"] = 9
+        self.assertIsNone(g.spot(0, "later", 5, 1))
+
+    def test_tells_which_door(self):
+        about = {"typical": 5, "next": ["city"], "camps": [camp(4, 6, 0, city=3) | {"doors": {"city": "west"}}]}
+        g = Grounds({"city": {"typical": 0, "next": ["field"], "camps": []}, "field": about}, {"city": 1, "field": 2})
+        for now in (0, 30):
+            got = g.spot(now, "p", 5, 1)
+            self.assertEqual((got["via"], got["doors"]), ("city", {"city": "west"}))
+
+    def test_not_back_to_where_it_died(self):
+        first = self.ask("p", 5)
+        self.g.fell(10, "p", 5)
+        self.assertNotEqual(self.ask("p", 5, 20)["pos"] + [self.ask("p", 5, 20)["zone"]], first["pos"] + [first["zone"]])
+        self.assertTrue(self.g.too_dangerous(20, "p", 6, first["zone"], first))
+        self.assertFalse(self.g.too_dangerous(20, "p", 7, first["zone"], first))        # stronger now
+        self.assertFalse(self.g.too_dangerous(20, "other", 5, first["zone"], first))
+
+    def test_many_deaths_warn_the_others(self):
+        place = {"pos": [0, 0, 0]}
+        for i in range(3):
+            self.assertFalse(self.g.too_dangerous(10, "other", 5, "tomb", place))
+            self.g.held[f"p{i}"] = dict(zone="tomb", pos=[0, 0, 0], since=0, at=0, size=1, level=5)
+            self.g.fell(i, f"p{i}", 5)
+        self.assertTrue(self.g.too_dangerous(10, "other", 5, "tomb", place))
+        self.assertFalse(self.g.too_dangerous(10, "strong", 9, "tomb", place))
+        self.assertFalse(self.g.too_dangerous(4000, "other", 5, "tomb", place))
 
     def test_no_road_through_where_it_would_die(self):
         self.assertNotIn("dunes", self.g._roads("city", 6))     # the plateau is too much for level 6

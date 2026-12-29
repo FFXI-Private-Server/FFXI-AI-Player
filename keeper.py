@@ -177,9 +177,10 @@ class Keeper:
         self.nursery.close()
 
     def _next(self):
-        """The next team to start: in the order of the config, so those who play in parties first."""
+        """The next team to start: healers first, because people wait for them, then in the order of the config, so those who play in parties."""
         now = time.monotonic()
-        return next((t for key, t in self._due().items() if not t.pid and now >= t.not_before), None)
+        ready = [t for t in self._due().values() if not t.pid and now >= t.not_before]
+        return min(ready, key=lambda t: not any(m.get("heals") for m in t.members), default=None)
 
     def _due(self):
         """The teams that should be playing: the first ones up to most_playing, always the same, the shopkeepers and healers, and whoever was started by name."""

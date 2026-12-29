@@ -20,6 +20,7 @@ class Grounds:
         """`zones`: camps.json. `numbers`: {zone: its number}"""
         self.zones, self.names = zones, {n: z for z, n in numbers.items()}
         self.held, self.waiting, self.people, self.roads = {}, {}, {}, {}
+        self.promised = {}              # {zone: (party, its size, when)}: those who came last make room for it
         towns = {z for z, about in zones.items() if not about["typical"]}
         self.first = {n for t in towns for n in zones[t]["next"] if n in zones and 0 < zones[n]["typical"] <= 6}     # the fields outside the cities
 
@@ -33,9 +34,19 @@ class Grounds:
         """AI players with a place there. `before`: only those who came earlier than this one."""
         return sum(h["size"] for h in self.held.values() if h["zone"] == zone and (before is None or h["since"] < before["since"]))
 
+    def room(self, zone, size):
+        """The limit for this one: a party of six needs a big part of a zone, and would never get it between those who play alone."""
+        party, needs, _ = self.promised.get(zone, (None, 0, 0))
+        return self.limit(zone) - (needs if size <= 2 else 0)
+
     def leave(self, name):
+        self.promised = {z: p for z, p in self.promised.items() if p[0] != name}
         self.held.pop(name, None)
         self.waiting.pop(name, None)
+
+    def leave_queue(self, name):
+        self.waiting.pop(name, None)
+        self.promised = {z: p for z, p in self.promised.items() if p[0] != name}
 
     def _roads(self, start, level):
         """{zone: (zones away, the zone before it)}, through places where this level can walk."""
@@ -84,7 +95,10 @@ class Grounds:
         `wanted`: a zone it would like to farm in. `must`: a person sent it there, so there is room."""
         self.held = {k: h for k, h in self.held.items() if now - h["at"] < SILENT}
         self.waiting = {k: w for k, w in self.waiting.items() if now - w[0] < WAITS}
+        self.promised = {z: p for z, p in self.promised.items() if now - p[2] < WAITS}
         mine = self.held.get(name)
+        # From level 5 they leave the first fields to beginners who have no place
+        beginners = level >= SPREAD_FROM and any(k != name and w[1] < SPREAD_FROM for k, w in self.waiting.items())
         if wanted and not must and level < SPREAD_FROM and wanted not in self.first:
             wanted = None
         if wanted and not must and self.crowd(wanted, mine if mine and mine["zone"] == wanted else None) + size > self.limit(wanted):
@@ -95,7 +109,7 @@ class Grounds:
                 mine = self.held[name] = dict(zone=wanted, pos=None, since=now)
             mine.update(at=now, size=size, level=level)
             return dict(zone=wanted, pos=None)
-        if mine and mine["pos"] and self.crowd(mine["zone"], mine) + size <= self.limit(mine["zone"]):
+        if mine and mine["pos"] and self.crowd(mine["zone"], mine) + size <= self.room(mine["zone"], size) and not (beginners and mine["zone"] in self.first):
             camp = next((c for c in self.zones[mine["zone"]]["camps"] if c["pos"] == mine["pos"]), None)
             outgrown = not camp or not self.suits(camp, level, size)
             others = any(k != name and abs(w[1] - level) <= 3 for k, w in self.waiting.items())
@@ -106,10 +120,18 @@ class Grounds:
         start = self.names.get(number)
         if start in self.zones:
             turn_over = mine and now - mine["since"] >= TURN
-            for _, zone, camp in self._choices(name, level, start, size):
-                if self.crowd(zone) + size <= self.limit(zone) and not (turn_over and zone == mine["zone"]):
+            choices = [c for c in self._choices(name, level, start, size) if not (beginners and c[1] in self.first)]
+            for _, zone, camp in choices:
+                if self.crowd(zone) + size <= self.room(zone, size) and not (turn_over and zone == mine["zone"]):
                     self.held[name] = dict(zone=zone, pos=camp["pos"], since=now, at=now, size=size, level=level)
-                    self.waiting.pop(name, None)
+                    self.leave_queue(name)
                     return dict(zone=zone, pos=camp["pos"])
+            if size > 2:
+                parties = lambda zone: sum(h["size"] for h in self.held.values() if h["zone"] == zone and h["size"] > 2)
+                old = next((z for z, p in self.promised.items() if p[0] == name), None)
+                zone = next((z for _, z, _ in sorted(choices, key=lambda c: c[1] != old) if self.promised.get(z, (name,))[0] == name and parties(z) + size <= self.limit(z)), None)
+                self.promised = {z: p for z, p in self.promised.items() if p[0] != name}
+                if zone:
+                    self.promised[zone] = (name, size, now)
         self.waiting[name] = (now, level)
         return None

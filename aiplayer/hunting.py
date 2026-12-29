@@ -55,6 +55,7 @@ class Hunting:
             return
         if not spot and self._doing() in ("farm", "nm"):
             log.info("it is full there: back to leveling")
+            self.crew.tried["full " + self.crew.activity["zone"]] = now
             self.crew.activity, self.next_ask = None, 0.0
             return
         if (spot and (spot["zone"], spot["pos"])) != (self.spot and (self.spot["zone"], self.spot["pos"])):

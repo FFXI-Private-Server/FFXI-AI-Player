@@ -80,6 +80,24 @@ class Places(unittest.TestCase):
         self.assertEqual(self.g.crowd("field"), 6)
         self.assertEqual(sum(bool(self.ask(f"p{i}", 1)) for i in range(9)), 4)
 
+    def test_a_party_gets_room_between_those_who_play_alone(self):
+        for i in range(10):
+            self.assertTrue(self.ask(f"p{i}", 1, i))
+        self.assertIsNone(self.ask("six", 1, 20, size=6))
+        self.assertEqual([bool(self.ask(f"p{i}", 1, 30)) for i in range(10)], [True] * 4 + [False] * 6)
+        self.assertIsNone(self.ask("new", 1, 31))
+        self.assertEqual(self.ask("six", 1, 50, size=6)["zone"], "field")
+        self.assertEqual((self.g.crowd("field"), self.g.promised), (10, {}))
+        self.assertIsNone(self.ask("other six", 1, 51, size=6))           # it doesn't push out another party
+        self.assertTrue(self.ask("six", 1, 60, size=6) and self.ask("p0", 1, 61))
+
+    def test_beginners_first_in_the_first_fields(self):
+        for i in range(10):
+            self.g.held[f"p{i}"] = dict(zone="field", pos=[90, 0, 0], since=0, at=0, size=1, level=5)
+        self.assertIsNone(self.ask("new", 1, 10))
+        self.assertEqual(self.ask("p0", 5, 20)["zone"], "tomb")
+        self.assertEqual(self.ask("new", 1, 30)["zone"], "field")
+
     def test_moves_on_when_it_has_outgrown_the_place(self):
         self.assertEqual(self.ask("a", 1)["pos"], [0, 0, 0])
         self.assertNotEqual(self.ask("a", 9, 60)["zone"], "field")
@@ -90,6 +108,7 @@ class Places(unittest.TestCase):
         p = Goals()
         p.c = {"zones": ["field"], "atlas": NS(apart=lambda a, b: 1)}
         p.world, p.me, p.nav_zone = NS(ids={"field": 1, "tomb": 2}, calm=lambda slug, top: True), NS(zone=9), "city"
+        p.crew = NS(tried={})
         p._hunting_zones = lambda: ["field", "tomb"]
         for level, zones in ((4, ["field"]), (5, ["field", "tomb"])):
             p._team_level = lambda: level

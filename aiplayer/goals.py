@@ -91,6 +91,8 @@ class Goals:
         for slug in self._hunting_zones():
             if self._team_level() < SPREAD_FROM and slug not in self.c["zones"]:
                 continue                # beginners stay in the fields near their city
+            if self.crew.tried.get("full " + slug, -9e9) > time.monotonic() - 20 * 60:
+                continue
             apart = self.c["atlas"].apart(self.me.zone, world.ids[slug]) if slug != self.nav_zone else 0
             if apart is not None and apart <= most and world.calm(slug, self._team_level() + 4):
                 near.append((apart, slug))

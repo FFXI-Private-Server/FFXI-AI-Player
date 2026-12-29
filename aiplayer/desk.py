@@ -14,6 +14,7 @@ import threading
 import time
 
 from .grounds import Grounds
+from .healer import Ward
 
 log = logging.getLogger("desk")
 # How many questions may be waiting before one of this urgency is turned down: 0 people, 1 votes, 2 own plans and small talk
@@ -22,7 +23,8 @@ LINE = 1 << 20
 
 
 class Desk:
-    def __init__(self, brain, whereabouts, grounds=None):
+    def __init__(self, brain, whereabouts, grounds=None, cities=()):
+        self.ward = Ward(cities)
         self.grounds = grounds or Grounds({}, {})
         self.brain, self.whereabouts = brain, whereabouts
         self.questions, self.count = None, itertools.count()
@@ -155,6 +157,12 @@ class Desk:
         found = [s for s in self.sellers.values() if now - s["at"] < 60 and s["city"] == m["city"] and s["zone"] == m["zone"] and s["gil"] >= m["gil"]]
         best = max(found, key=lambda s: s["gil"], default=None)
         return best and {k: best[k] for k in ("name", "number", "zone", "pos")}
+
+    # ---- healers for beginners ----
+
+    async def _patient(self, m, writer):
+        wanting = await self._look({"what": "wanting"}, writer)
+        return self.ward.patient(time.monotonic(), m["name"], wanting)
 
     # ---- the database ----
 

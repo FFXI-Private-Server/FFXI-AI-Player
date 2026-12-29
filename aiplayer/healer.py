@@ -1,0 +1,168 @@
+"""Healers: level 50 white mages of the AI players who keep beginners healed.
+
+Someone below level 10 says !pl outside a city (scripts/commands/pl.lua on the server). The desk sees it in the database and gives
+them a free healer, which says "!pl go": the server moves it to them. That is the only command an AI player can use, see net.py.
+From there it follows them, cures them and sits down to rest between the cures. It never fights, and never joins their party:
+its level would take away their experience.
+"""
+import logging
+import struct
+import time
+
+from .nav import distance
+
+log = logging.getLogger("healer")
+HEALING = 33
+ASK_EVERY = 3
+GO_AGAIN = 10                   # seconds until it asks the server again to move it
+REACH, STAY, NEAR, LOST = 19, 13, 5, 60     # yalms: cures reach, walks after them, how near it goes, has the server move it
+CURE, CURE_II, CURE_III = 1, 2, 3
+RECAST = {CURE: 5.5, CURE_II: 6, CURE_III: 6.5}
+
+
+def choose_cure(health, ready):
+    """The spell for someone with that much health (%), of those it can cast now. None if they are fine."""
+    if not 0 < health < 80:
+        return None
+    best = CURE_III if health < 40 else CURE_II if health < 60 else CURE
+    return max((s for s in ready if s <= best), default=min(ready, default=None))
+
+
+class Healer:
+    """The part of Player that looks after a beginner."""
+
+    patient = None
+    next_ask_patient = next_go = next_sit = 0.0
+
+    @property
+    def heals(self):
+        return bool(self.c.get("heals"))
+
+    def _about_healing(self):
+        """For the model."""
+        return ("you are a healer for beginners and do nothing else: anyone below level 10 who says !pl outside a city gets a healer like you, who follows and cures them until level 10. "
+                "!pl off ends it. You stay out of their party, because your level would take away their experience, and you never fight" +
+                (f". Right now you look after {self.patient['name']}" if self.patient else ". Right now nobody needs you"))
+
+    def _got_patient(self, now, patient):
+        if (patient and patient["id"]) != (self.patient and self.patient["id"]):
+            log.info("looking after %s", patient["name"] if patient else "nobody")
+            self.path, self.next_go = [], 0.0
+        self.patient = patient
+
+    def _look_after(self, now, dt):
+        me = self.me
+        self.resting = me.status == HEALING
+        if now >= self.next_ask_patient:
+            self.next_ask_patient = now + ASK_EVERY
+            self.brain.request(self.answers, ("patient",), "patient", name=self.name)
+        if now < self.casting_until:
+            return
+        if not self.patient:
+            return self._wait_at_home(now, dt)
+        if not self.patient["out"]:             # in a city, between two zones or gone for a moment
+            return self._sit(now)
+        them = me.entities.get(self.patient["id"]) if self.patient["zone"] == me.zone else None
+        if not them or distance(them.pos, me.pos) > LOST:
+            return self._go_to_patient(now)
+        away = distance(them.pos, me.pos)
+        if self._cure(now, them, away):
+            return
+        if self.path and distance(self.path[-1], them.pos) > 6:
+            self.path = []                      # they moved on
+        if not self.path and away > STAY:
+            if not self._stand(now):
+                return
+            self.path = self._way_after(them.pos)[1:]
+            if not self.path or distance(self.path[-1], them.pos) > 6:
+                self.path = []
+                return self._go_to_patient(now)
+        if self.path:
+            self._walk(dt, stop=NEAR)
+        else:
+            self._sit(now)
+
+    def _go_to_patient(self, now):
+        if now < self.next_go or not self._stand(now):
+            return
+        self.next_go = now + GO_AGAIN
+        log.info("going to %s", self.patient["name"])
+        self.send(0x0B5, bytes([0, 0]) + f"!pl go {self.patient['id']} {self.patient['zone']}".encode() + b"\0")
+
+    def _wait_at_home(self, now, dt):
+        if self.nav_zone == self.c["home"] and not self.path:
+            return self._sit(now)
+        if not self._stand(now):
+            return
+        if self.path:
+            self._walk(dt)
+        elif now >= self.busy_until:
+            self._travel(self.c["home"])
+
+    def _cure(self, now, them, away):
+        """True while it is busy with that."""
+        me, book = self.me, self.shops["spells"]
+        can = [s for s in RECAST if s in me.spells and me.mp >= book[s]["mp"] and book[s]["jobs"].get(me.job, 99) <= me.level and now >= self.recast.get(s, 0)]
+        target, spot, spell = them, them.pos, choose_cure(them.hpp, can) if away < REACH else None
+        if not spell and me.hpp < 50:
+            target, spot, spell = me, me.pos, choose_cure(me.hpp, can)
+        if not spell:
+            return False
+        if not self._stand(now):
+            return True
+        self._face(spot)
+        self.action(0x03, target, spell)
+        self.casting_until, self.path = now + book[spell]["cast"] + 1.5, []
+        self.recast[spell] = now + book[spell]["cast"] + RECAST[spell]
+        log.info("casting %s on %s at %d%%", book[spell]["name"], "itself" if target is me else self.patient["name"], target.hpp)
+        return True
+
+    def _sit(self, now):
+        """/heal, whenever there is nothing to do."""
+        if self.me.status != HEALING and now >= self.next_sit and now - self.last_hit > 4:
+            self.next_sit = now + 2
+            self.send(0x0E8, struct.pack("<I", 1))
+
+    def _stand(self, now):
+        """True once it is on its feet."""
+        if self.me.status != HEALING:
+            return True
+        if now >= self.next_sit:
+            self.next_sit = now + 1
+            self.send(0x0E8, struct.pack("<I", 2))
+        return False
+
+
+class Ward:
+    """The part of the desk that shares out the healers: whoever asked first gets one first."""
+
+    KEEP = 90                   # seconds a healer waits for someone who went to a city or logged out
+
+    def __init__(self, cities=()):
+        self.cities, self.healers, self.patients, self.asked = set(cities), {}, {}, {}
+
+    def patient(self, now, name, wanting):
+        """Who this healer looks after. `wanting`: {number: {"name", "zone", "online"}} of all who said !pl, None if that can't be found out."""
+        self.healers[name] = now
+        if wanting is None:
+            mine = self.patients.get(name)
+            return mine and self._told(mine, None)
+        out = {id for id, w in wanting.items() if w["online"] and w["zone"] and w["zone"] not in self.cities}
+        self.asked = {id: self.asked.get(id, now) for id in sorted(wanting)}
+        for healer, p in list(self.patients.items()):
+            if p["id"] in out:
+                p["seen"] = now
+            if p["id"] not in wanting or now - p["seen"] > self.KEEP or now - self.healers.get(healer, 0) > 30:
+                del self.patients[healer]
+        if name not in self.patients:
+            waiting = out - {p["id"] for p in self.patients.values()}
+            if waiting:
+                self.patients[name] = {"id": min(waiting, key=self.asked.get), "seen": now}
+        mine = self.patients.get(name)
+        if mine:
+            mine["name"] = wanting[mine["id"]]["name"]
+        return mine and self._told(mine, wanting[mine["id"]] if mine["id"] in out else None)
+
+    @staticmethod
+    def _told(mine, found):
+        return {"id": mine["id"], "name": mine["name"], "zone": found["zone"] if found else 0, "out": bool(found)}

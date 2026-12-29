@@ -31,6 +31,7 @@ from .state import State
 from .seller import Seller, stock
 from .town import Town
 from .guests import Guests, calls_for
+from .healer import Healer
 from .hunting import Hunting
 
 log = logging.getLogger("player")
@@ -59,7 +60,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Town, Goals, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
@@ -98,6 +99,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.ready_at = self.leaving_at = self.busy_until = 0.0
         self.resting = False
         self.last_cast = self.casting_until = 0.0
+        self.recast = {}
         self.moving = 0
         self.dead_since = self.event_since = None
         self.rest_spot, self.weakened = None, set()
@@ -113,6 +115,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.net.vendors = self.shops["vendors"]
         self.c["friends"].add(char_id)  # shared by all the AI players
         self.net.friends = self.c["friends"]
+        self.net.heals = self.heals
         if self.sells:
             prices = stock()[0]
             self.net.prices = {prices[i] for i in self._my_goods()}
@@ -200,8 +203,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
                 self.leaving_at, self.exit = 0.0, None
             return
         self._speak(now)
-        if self.sells:
-            self.call = self.asking_for = None      # it stays at its shop
+        if self.sells or self.heals:
+            self.call = self.asking_for = None      # it has its own work
         else:
             if not self.leaving_since:
                 self._keep_company(now)
@@ -218,12 +221,12 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if now >= self.ready_at and me.in_mog_house:
             self._in_mog_house(now)
         elif now >= self.ready_at:
-            if not self._off_ledge(now, dt):
+            if self.patient or not self._off_ledge(now, dt):
                 self._act(now, dt)
         if not self.leaving_at:
             self._position()
         self._share(now)
-        if not self.sells:
+        if not self.sells and not self.heals:
             self._keep_spot(now)
         self._report(now)
 
@@ -258,7 +261,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self._attacked(now, actor, target)
         if target == self.me.id and actor in self.me.entities and not self.me.entities[actor].player:
             self.last_hit = now
-            if not self.target and not self.flight and not self.pull:
+            if not self.target and not self.flight and not self.pull and not self.heals:
                 self._engage(now, self.me.entities[actor], "it attacked me")
 
     def on_message(self, now, actor, target, a, b, number):
@@ -295,7 +298,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
     def on_invite(self, now, id, party_kind, name):
         friend = name in self.c["ai_names"]
         accept, why = answer_invite(party_kind, name, self.c["ai_names"], [p.name for p in self.crew.players] if self.crew else [], bool(self.me.party_others),
-                                    self.helping and self.helping["name"], self._is_near(name), self.c.get("accept_party", True) and not self.sells)
+                                    self.helping and self.helping["name"], self._is_near(name), self.c.get("accept_party", True) and not self.sells and not self.heals)
         log.info("%s party invite from %s%s", "accepting" if accept else "declining", name, "" if accept else f" ({why})")
         self.send(0x074, struct.pack("<B3x", int(accept)))
         if accept:
@@ -401,7 +404,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.talking_to[sender] = now
         wants = answer.get("wants", "talk")
         log.info("%s wants: %s %s", sender, wants, answer.get("place", ""))
-        if self.sells:
+        if self.sells or self.heals:
             return self._question(now, channel, sender, text) if wants != "others" else self._keep_quiet(now, channel, sender)
         zone = place(text, self._titles())
         if zone and GO_THERE.search(text):
@@ -546,6 +549,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         facts += self._belongings()
         if self.sells:
             facts.append(self._about_shop())
+        if self.heals:
+            facts.append(self._about_healing())
         if self.memory.get("sales"):
             facts.append("on the auction house right now: " + ", ".join(dict.fromkeys(self.shops["all_names"].get(s["item"], "something") for s in self.memory["sales"])))
         if self.helping:
@@ -589,6 +594,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
                 continue
             if tag[0] == "customer":
                 self._got_customer(now, answer)
+                continue
+            if tag[0] == "patient":
+                self._got_patient(now, answer)
                 continue
             if tag[0] == "seller":
                 self._got_seller(now, tag[1], answer)
@@ -699,6 +707,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.dead_since = None
         if self.sells:
             return self._keep_shop(now, dt)
+        if self.heals:
+            return self._look_after(now, dt)
         if self.falls and self.team and self.leader.me and self.leader.me.zone == me.zone and distance(self.leader.me.pos, me.pos) < 30:
             self.falls = 0
         self._watch_people(now)

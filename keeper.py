@@ -182,12 +182,12 @@ class Keeper:
         return next((t for key, t in self._due().items() if not t.pid and now >= t.not_before), None)
 
     def _due(self):
-        """The teams that should be playing: the first ones up to most_playing, always the same, the shopkeepers, and whoever was started by name."""
+        """The teams that should be playing: the first ones up to most_playing, always the same, the shopkeepers and healers, and whoever was started by name."""
         due, players = {}, 0
         for key, t in self.teams.items():
-            sells = any(m.get("sells") for m in t.members)
-            players += 0 if sells else len(t.names)
-            if (sells or players <= self.config.get("most_playing", 9999) or key in self.asked_for) and key not in self.stopped:
+            works = any(m.get("sells") or m.get("heals") for m in t.members)
+            players += 0 if works else len(t.names)
+            if (works or players <= self.config.get("most_playing", 9999) or key in self.asked_for) and key not in self.stopped:
                 due[key] = t
         return due
 

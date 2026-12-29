@@ -167,12 +167,13 @@ def main():
     old = tomllib.loads(text)
     statements = []
     if not config.exists():
-        # A login that can only read names and zones, and what it takes to see who is looking for a party and with which job
+        # A login that can only read names and zones, and what it takes to see who is looking for a party and with which job,
+        # and the character variables, for who asked for a healer (healer.py)
         password = secrets.token_urlsafe(18)
         text = text.replace("[[groups]]", f'db_user = "aiplayer"\ndb_password = {json.dumps(password)}\n\n[[groups]]', 1)
         user = f"'aiplayer'@{quote(os.environ.get('SEEN_AS', '127.0.0.1'))}"
         statements.append(f"CREATE OR REPLACE USER {user} IDENTIFIED BY {quote(password)}")
-        for columns, table in (("charid, charname, accid, pos_zone, pos_prevzone, settings", "chars"), ("charid", "accounts_sessions"), ("charid", "accounts_parties"), ("charid, mjob", "char_stats")):
+        for columns, table in (("charid, charname, accid, pos_zone, pos_prevzone, settings", "chars"), ("charid", "accounts_sessions"), ("charid", "accounts_parties"), ("charid, mjob", "char_stats"), ("charid, varname, value, expiry", "char_vars")):
             statements.append(f"GRANT SELECT ({columns}) ON {DB}.{table} TO {user}")
     title = lambda g: g.get("name", g["city"])
     groups = {title(g) for g in old["groups"]}

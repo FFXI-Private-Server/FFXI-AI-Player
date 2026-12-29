@@ -55,8 +55,9 @@ def teams(config):
 
 
 def desk_for(config):
-    grounds = Grounds(json.loads((HERE / "camps.json").read_text()), {z: n for n, z in Atlas(config["server_dir"]).slugs.items()})
-    return Desk(Brain(config["ollama_url"], config["model"]), Whereabouts(config.get("db_user"), config.get("db_password"), config.get("db_host", "127.0.0.1")), grounds)
+    atlas = Atlas(config["server_dir"])
+    grounds = Grounds(json.loads((HERE / "camps.json").read_text()), {z: n for n, z in atlas.slugs.items()})
+    return Desk(Brain(config["ollama_url"], config["model"]), Whereabouts(config.get("db_user"), config.get("db_password"), config.get("db_host", "127.0.0.1")), grounds, atlas.cities)
 
 
 class Game:

@@ -31,6 +31,9 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - Someone who is knocked out twice on the way back to the party waits in town, and the party comes to get them.
 - In town they pick up the gil from earlier auction house sales, put up what sells better there than in a shop, for the price the server's auction bot pays, and get Signet (`aiplayer/town.py`). Free starter gear is never sold.
 - Ten shopkeepers (`aiplayer/seller.py`, `sells` in the config) stay near the auction houses and sell crafting materials for beginners and crystals from their bazaar, 10% below the auction house and more than shops pay.
+- Healers (`aiplayer/healer.py`, `heals = true` in the config) are level 50 white mages. Someone below level 10 who says `!pl` outside a city gets one: the server moves it to them, it follows,
+  casts Cure to Cure III and rests in between, until they reach level 10 or say `!pl off`. It stays out of the party, so they keep their experience. They need level 50, spells 1 to 3 and the
+  character variable `[PL]Healer` = 1 in the server's database, and `scripts/commands/pl.lua` on the server.
   The database server mails them what was sold every hour. The gil they earn, plus 20,000 to start with, goes to AI players of their own nation who come by and are short of gil for gear: at most 5,000 each, once in two hours.
   `stock.py` makes `sellers.json` and the SQL; run it again after changing the auction house prices.
 - They can walk anywhere the navmeshes connect, about 100 zones. Asked about a place, they know its monsters' levels, how far it is and what it borders, and say whether it's a good idea.
@@ -64,7 +67,7 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 ## What they can never do
 
 `aiplayer/net.py` has the full list of what may be sent to the game; everything else is refused. They can't trade with, mail or drop
-anything for people. What they put on the auction house is priced from the price list, never from what somebody says. Gil trades only work between the AI players, checked by character number. Only the ten shopkeepers have a bazaar, and only for the prices in `sellers.json`. Chat can never be a `!` command.
+anything for people. What they put on the auction house is priced from the price list, never from what somebody says. Gil trades only work between the AI players, checked by character number. Only the ten shopkeepers have a bazaar, and only for the prices in `sellers.json`. Chat can never be a `!` command, except `!pl go` with two numbers, and only from the healers.
 They never tell people what another player has, wears or is doing: the model isn't given it, and they can't use "check" on people. They know the level, job and gil
 of the other AI players in their own party, for talk among themselves only. They have no GM powers.
 `tests/` checks these rules.

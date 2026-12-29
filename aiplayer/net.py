@@ -10,6 +10,7 @@ Ordinary shops are allowed, and "talk" only works on the shopkeepers in catalogu
 import hashlib
 import json
 import logging
+import re
 import socket
 import ssl
 import struct
@@ -36,6 +37,7 @@ TRADE_START, TRADE_ACCEPT = 0, 2
 TRADE_CANCEL = (0x033, struct.pack("<IHH", 1, 0, 0))
 
 
+GO_TO_PATIENT = re.compile(rb"!pl go \d{1,9} \d{1,3}\0")    # the one command, only for the healers (healer.py)
 FIRST_MONSTER = 0x1000000                # characters have lower numbers than monsters and shopkeepers
 
 
@@ -47,7 +49,7 @@ class Refused(Exception):
     """The character tried to do something it is never allowed to do."""
 
 
-def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, trading_with=None, prices=()):
+def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, trading_with=None, prices=(), heals=False):
     if (kind, bytes(body)) == TRADE_CANCEL:
         return
     if kind == TRADE_REQUEST and struct.unpack_from("<I", body)[0] in friends:
@@ -89,6 +91,8 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
     if kind in (0x0B5, 0x0B6):
         text = body[2:] if kind == 0x0B5 else body[17:]
         # "!" starts a server command such as !hardcore
+        if heals and kind == 0x0B5 and GO_TO_PATIENT.fullmatch(text):
+            return
         if text.lstrip()[:1] in (b"!", b"/", b"@", b"\0", b""):
             raise Refused(f"chat that looks like a command: {text[:20]!r}")
 
@@ -207,6 +211,7 @@ class Connection:
     friends = frozenset()  # character numbers of the AI players, the only ones it may trade with
     asked_by = trading_with = None
     prices = ()                         # what a shopkeeper may ask, nobody else has a bazaar
+    heals = False                       # healers may have the server move them to who asked for one
 
     def _watch_trade(self, kind, part):
         """Who the server says the current trade is with."""
@@ -259,7 +264,7 @@ class Connection:
 
     def send(self, kind, body=b""):
         """Queues a packet for the next flush."""
-        check_allowed(kind, body, self.char_id, self.vendors, self.friends, self.asked_by, self.trading_with, self.prices)
+        check_allowed(kind, body, self.char_id, self.vendors, self.friends, self.asked_by, self.trading_with, self.prices, self.heals)
         self.waiting.append([None, packet(kind, body)])
 
     def flush(self):

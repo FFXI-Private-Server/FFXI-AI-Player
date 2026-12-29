@@ -34,9 +34,13 @@ class Atlas:
         server_dir = Path(server_dir)
         names = re.findall(r"^  (\w+):\s+(\d+)", (server_dir / "data/enums/zone.yaml").read_text(), re.M)
         self.slugs = {int(number): name.lower() for name, number in names}
-        self.next_to = defaultdict(set)
+        self.next_to, self.cities = defaultdict(set), set()
+        numbers = {name: number for number, name in self.slugs.items()}
         for path in (server_dir / "data/zones").glob("*/zone.yaml"):
-            for to in re.findall(r"^    to:\s+(\w+)", path.read_text(), re.M):
+            about = path.read_text()
+            if re.search(r"^type:.*\bcity\b", about, re.M):
+                self.cities.add(numbers.get(path.parent.name))
+            for to in re.findall(r"^    to:\s+(\w+)", about, re.M):
                 self.next_to[path.parent.name].add(to)
                 self.next_to[to].add(path.parent.name)
 
@@ -86,6 +90,12 @@ class Whereabouts:
         rows = self._query("SELECT IF(c.pos_zone = 0, c.pos_prevzone, c.pos_zone), COUNT(*) FROM chars c JOIN accounts_sessions a ON a.charid = c.charid "
                            "WHERE c.charname NOT LIKE %s GROUP BY 1", ("[AI]%",))
         return None if rows is None else {int(zone): int(n) for zone, n in rows}
+
+    def wanting(self):
+        """{number: {"name", "zone", "online"}} of everyone who said !pl and still wants a healer. None if that can't be found out."""
+        rows = self._query("SELECT c.charid, c.charname, c.pos_zone, a.charid IS NOT NULL FROM char_vars v JOIN chars c ON c.charid = v.charid "
+                           "LEFT JOIN accounts_sessions a ON a.charid = c.charid WHERE v.varname = '[PL]Wanted' AND v.value = 1 AND (v.expiry = 0 OR v.expiry > UNIX_TIMESTAMP())", ())
+        return None if rows is None else {int(r[0]): {"name": r[1], "zone": int(r[2]), "online": bool(r[3])} for r in rows}
 
     def account(self, name):
         """The account number of a character, 0 if there is no such character, None if that can't be found out."""

@@ -46,6 +46,9 @@ class Places(unittest.TestCase):
 
     def test_beginners_stay_near_the_cities(self):
         self.assertEqual({(g or {}).get("zone") for g in (self.ask(f"p{i}", 4) for i in range(14))}, {"field", None})
+        self.g.held.clear()
+        self.assertEqual(self.ask("vote", 4, wanted="tomb")["zone"], "field")
+        self.assertEqual(self.ask("told", 4, wanted="tomb", must=True)["zone"], "tomb")
 
     def test_safe_places_first(self):
         about = {"typical": 5, "next": ["city"], "camps": [camp(4, 6, 0, city=5), camp(4, 6, 90, city=3)]}

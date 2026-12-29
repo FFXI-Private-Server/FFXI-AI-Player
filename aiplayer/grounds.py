@@ -85,6 +85,8 @@ class Grounds:
         self.held = {k: h for k, h in self.held.items() if now - h["at"] < SILENT}
         self.waiting = {k: w for k, w in self.waiting.items() if now - w[0] < WAITS}
         mine = self.held.get(name)
+        if wanted and not must and level < SPREAD_FROM and wanted not in self.first:
+            wanted = None
         if wanted and not must and self.crowd(wanted, mine if mine and mine["zone"] == wanted else None) + size > self.limit(wanted):
             self.held.pop(name, None)
             return None

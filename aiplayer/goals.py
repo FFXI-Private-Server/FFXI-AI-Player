@@ -9,6 +9,7 @@ import re
 import struct
 import time
 
+
 from .brain import clean
 from .nav import distance
 
@@ -88,6 +89,8 @@ class Goals:
         """[(zones away, zone)] within a few zones that aren't too dangerous."""
         near, world = [], self.world
         for slug in self._hunting_zones():
+            if self._team_level() < SPREAD_FROM and slug not in self.c["zones"]:
+                continue                # beginners stay in the fields near their city
             apart = self.c["atlas"].apart(self.me.zone, world.ids[slug]) if slug != self.nav_zone else 0
             if apart is not None and apart <= most and world.calm(slug, self._team_level() + 4):
                 near.append((apart, slug))

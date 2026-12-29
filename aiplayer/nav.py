@@ -1,5 +1,6 @@
 import ctypes
 import math
+import threading
 from pathlib import Path
 
 F = ctypes.POINTER(ctypes.c_float)
@@ -17,6 +18,29 @@ MAX = 1024
 GAPS = {"zeruhn_mines": [((-62.7, 2.0, -12.0), (-62.2, 2.8, -16.7))]}
 
 DROPS = {}              # place -> [(top, bottom)]: where people drop down, see drops.py
+
+
+meshes, lock = {}, threading.Lock()     # (file, with ledges?) -> [handle, how many use it]: players in one zone share its mesh
+
+
+def borrow(file, climbing):
+    with lock:
+        mesh = meshes.get((file, climbing))
+        if not mesh:
+            handle = lib.nav_load(file, climbing)
+            if not handle:
+                return None
+            mesh = meshes[file, climbing] = [handle, 0]
+        mesh[1] += 1
+        return mesh[0]
+
+
+def give_back(file, climbing):
+    with lock:
+        mesh = meshes[file, climbing]
+        mesh[1] -= 1
+        if not mesh[1]:
+            lib.nav_free(meshes.pop((file, climbing))[0])
 
 
 def point(p):
@@ -39,21 +63,22 @@ class Nav:
         self.place = Path(path).stem.lower()
         self.gaps = GAPS.get(Path(path).stem.lower(), ())
         self.file, self.climbing = str(path).encode(), None     # climbing: the same mesh with ledges that go up, loaded when needed
-        self.handle = lib.nav_load(self.file, 0)
+        self.handle = borrow(self.file, 0)
         if not self.handle:
             raise OSError(f"can't load {path}")
 
     def close(self):
-        lib.nav_free(self.handle)
+        if self.handle:
+            give_back(self.file, 0)
         if self.climbing:
-            lib.nav_free(self.climbing)
+            give_back(self.file, 1)
         self.handle = self.climbing = None
 
     def path(self, a, b):
         """The way a player would walk. Climbs a ledge only if there is no other way: some are just steep spots."""
         found = self.walk(a, b) or self.down(a, b)
         if not found:
-            self.climbing = self.climbing or lib.nav_load(self.file, 1)
+            self.climbing = self.climbing or borrow(self.file, 1)
             found = self._path(a, b, self.climbing)
         return found
 

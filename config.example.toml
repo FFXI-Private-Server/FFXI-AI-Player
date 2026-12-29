@@ -3,6 +3,8 @@ host = "127.0.0.1"
 server_dir = "@SERVER@"        # the game server's folder: packet tables, navmeshes and zone data
 comment = "AI player (run by the server). I can chat and join parties, but I can't trade."
 
+db_host = "127.0.0.1"          # where the game database is
+
 ollama_url = "http://127.0.0.1:11434"
 model = "llama3.1:latest"
 
@@ -61,4 +63,30 @@ roam = true
 city = "Windurst"
 home = "windurst_woods"
 hunting = [[7, "west_sarutabaruta"], [14, "tahrongi_canyon"], [75, "buburimu_peninsula"]]
+zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]
+
+# More of them, in the area where the parties of six start
+
+[[groups]]
+name = "San d'Oria roamers 2"
+roam = true
+city = "San d'Oria"
+home = "southern_san_doria"
+hunting = [[7, "west_ronfaure"], [14, "la_theine_plateau"], [75, "valkurm_dunes"]]
+zones = ["southern_san_doria", "northern_san_doria", "port_san_doria", "west_ronfaure", "east_ronfaure", "la_theine_plateau", "valkurm_dunes"]
+
+[[groups]]
+name = "Bastok roamers 2"
+roam = true
+city = "Bastok"
+home = "bastok_mines"
+hunting = [[7, "south_gustaberg"], [14, "konschtat_highlands"], [75, "valkurm_dunes"]]
+zones = ["bastok_mines", "bastok_markets", "port_bastok", "south_gustaberg", "north_gustaberg", "konschtat_highlands", "valkurm_dunes"]
+
+[[groups]]
+name = "Windurst roamers 2"
+roam = true
+city = "Windurst"
+home = "windurst_woods"
+hunting = [[7, "east_sarutabaruta"], [14, "tahrongi_canyon"], [75, "buburimu_peninsula"]]
 zones = ["windurst_woods", "windurst_waters", "windurst_walls", "port_windurst", "east_sarutabaruta", "west_sarutabaruta", "tahrongi_canyon", "buburimu_peninsula"]

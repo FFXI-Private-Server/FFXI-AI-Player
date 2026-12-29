@@ -1,6 +1,7 @@
 # AI players
 
-Eighteen characters that log in to the game server like ordinary players, level up in three parties of six, and chat with people.
+A hundred characters that log in to the game server like ordinary players, level up and chat with people. Eighteen play in three parties of six;
+the other 82 go around alone or with one friend, and team up only with people.
 Plain code plays the game. A free model on this machine (Ollama) does the talking and voting. They all share one model and one queue,
 where questions from people go first; each has its own personality, memory and conversations.
 
@@ -70,7 +71,7 @@ of the other AI players in their own party, for talk among themselves only. They
 ```
 ./build.sh                                        # once: the pathfinding helper
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-DB_ROOT_PASSWORD=... .venv/bin/python setup.py       # accounts, characters and config.toml
+DB_ROOT_PASSWORD=... .venv/bin/python setup.py       # accounts, characters and config.toml (--sql FILE: for a database elsewhere)
 DB_ROOT_PASSWORD=... .venv/bin/python catalogue.py   # again after changing shop prices or items
 .venv/bin/python main.py                          # Ctrl+C logs them out; or: main.py '[AI]Bert' --minutes 10
 .venv/bin/python -m unittest discover tests

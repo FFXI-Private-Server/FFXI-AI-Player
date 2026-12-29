@@ -99,7 +99,7 @@ def main():
 
     signal.signal(signal.SIGTERM, finish)
     signal.signal(signal.SIGINT, finish)
-    threads = [threading.Thread(target=play, args=(p, i * 4, args.minutes and args.minutes * 60), name=p.name) for i, p in enumerate(players)]
+    threads = [threading.Thread(target=play, args=(p, i * 2.5, args.minutes and args.minutes * 60), name=p.name) for i, p in enumerate(players)]
     for t in threads:
         t.start()
     for t in threads:

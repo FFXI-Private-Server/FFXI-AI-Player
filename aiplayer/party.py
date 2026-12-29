@@ -15,6 +15,7 @@ import struct
 import time
 
 from .brain import clean
+from .guests import BIG_GROUP
 from .intent import about_others
 from .names import PREFIX, mentions
 from .jobs import turn_of
@@ -258,16 +259,18 @@ class Partying:
 
     def _offer_help(self, now, name, text):
         """Someone nearby is looking for a party: one suitable AI player offers to join."""
-        crew = self.crew
-        if now - crew.offered.get(name, -999) < 300 or name in crew.guests or name in crew.asking:
+        everyone = self.everyone or self.crew.players
+        crews = {id(p.crew): p.crew for p in everyone}.values()
+        if any(now - crew.offered.get(name, -999) < 300 or name in crew.guests or name in crew.asking for crew in crews):
             return
-        free = [p for p in crew.players if p.free]
-        if not free:
+        free = [p for p in everyone if p.free and p.me.zone == self.me.zone]
+        if not free or not self.c["seekers"].first_to_hear(name, now):
             return
-        crew.offered[name] = now
-        wanted = [p for p in free if re.search(rf"\b({JOB_WORDS.get(p.me.job, '-')})\b", text, re.I)]
-        followers = [p for p in free if p is not crew.leader]
-        random.choice(wanted or followers or free).offer = (name, text)
+        self.crew.offered[name] = now
+        # Those who play alone or in pairs first: then no party has to do without somebody
+        few = [p for p in free if len(p.crew.players) < BIG_GROUP] or [p for p in free if p is not p.crew.leader] or free
+        wanted = [p for p in few if re.search(rf"\b({JOB_WORDS.get(p.me.job, '-')})\b", text, re.I)]
+        random.choice(wanted or few).offer = (name, text)
 
     # ---- passing on what a person wants ----
 

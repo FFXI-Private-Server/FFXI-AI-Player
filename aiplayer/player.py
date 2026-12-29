@@ -592,7 +592,7 @@ class Player(Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping,
             elif tag[0] == "plan":
                 self._set_plan(now, answer.get("do"))
                 words = clean(answer.get("say"), self.name)
-                if words and self._people_near(20) and random.random() < 0.5:
+                if words and self._listeners() and random.random() < 0.5:
                     self.outbox.append((now + 2, SAY, None, words))
 
     def _do(self, now, what, sender):

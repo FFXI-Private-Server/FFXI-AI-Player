@@ -31,7 +31,7 @@ def choose_cure(health, ready):
 class Healer:
     """The part of Player that looks after a beginner."""
 
-    patient = None
+    patient, fetch = None, False        # fetch: have the server move it there, however near they seem
     next_ask_patient = next_go = next_sit = 0.0
 
     @property
@@ -47,7 +47,7 @@ class Healer:
     def _got_patient(self, now, patient):
         if (patient and patient["id"]) != (self.patient and self.patient["id"]):
             log.info("looking after %s", patient["name"] if patient else "nobody")
-            self.path, self.next_go = [], 0.0
+            self.path, self.next_go, self.fetch = [], 0.0, bool(patient)
         self.patient = patient
 
     def _look_after(self, now, dt):
@@ -63,7 +63,7 @@ class Healer:
         if not self.patient["out"]:             # in a city, between two zones or gone for a moment
             return self._sit(now)
         them = me.entities.get(self.patient["id"]) if self.patient["zone"] == me.zone else None
-        if not them or distance(them.pos, me.pos) > LOST:
+        if self.fetch or not them or distance(them.pos, me.pos) > LOST:
             return self._go_to_patient(now)
         away = distance(them.pos, me.pos)
         if self._cure(now, them, away):
@@ -85,7 +85,7 @@ class Healer:
     def _go_to_patient(self, now):
         if now < self.next_go or not self._stand(now):
             return
-        self.next_go = now + GO_AGAIN
+        self.next_go, self.fetch = now + GO_AGAIN, False
         log.info("going to %s", self.patient["name"])
         self.send(0x0B5, bytes([0, 0]) + f"!pl go {self.patient['id']} {self.patient['zone']}".encode() + b"\0")
 
@@ -136,32 +136,40 @@ class Healer:
 class Ward:
     """The part of the desk that shares out the healers: whoever asked first gets one first."""
 
+    OTHERS_FIRST = 6            # seconds the others have to take over someone who said !pl again
     KEEP = 90                   # seconds a healer waits for someone who went to a city or logged out
 
     def __init__(self, cities=()):
-        self.cities, self.healers, self.patients, self.asked = set(cities), {}, {}, {}
+        self.cities, self.healers, self.patients, self.asked, self.let_go = set(cities), {}, {}, {}, {}
 
     def patient(self, now, name, wanting):
-        """Who this healer looks after. `wanting`: {number: {"name", "zone", "online"}} of all who said !pl, None if that can't be found out."""
+        """Who this healer looks after. `wanting`: {number: {"name", "zone", "online", "asked"}} of all who said !pl, None if that can't be found out.
+        Someone who says it again ("asked" changes) is let go by their healer and gets one anew, another one if there is one."""
         self.healers[name] = now
         if wanting is None:
             mine = self.patients.get(name)
-            return mine and self._told(mine, None)
+            return mine and self._told(mine, mine["found"])      # carry on with what was known last
         out = {id for id, w in wanting.items() if w["online"] and w["zone"] and w["zone"] not in self.cities}
         self.asked = {id: self.asked.get(id, now) for id in sorted(wanting)}
         for healer, p in list(self.patients.items()):
             if p["id"] in out:
                 p["seen"] = now
-            if p["id"] not in wanting or now - p["seen"] > self.KEEP or now - self.healers.get(healer, 0) > 30:
+            again = p["id"] in wanting and wanting[p["id"]].get("asked") != p["asked"]
+            if again:
+                self.let_go[p["id"]] = healer, now
+            if again or p["id"] not in wanting or now - p["seen"] > self.KEEP or now - self.healers.get(healer, 0) > 30:
                 del self.patients[healer]
         if name not in self.patients:
             waiting = out - {p["id"] for p in self.patients.values()}
+            waiting -= {id for id, (healer, at) in self.let_go.items() if healer == name and now - at < self.OTHERS_FIRST}
             if waiting:
-                self.patients[name] = {"id": min(waiting, key=self.asked.get), "seen": now}
+                id = min(waiting, key=self.asked.get)
+                self.patients[name] = {"id": id, "seen": now, "asked": wanting[id].get("asked")}
         mine = self.patients.get(name)
         if mine:
             mine["name"] = wanting[mine["id"]]["name"]
-        return mine and self._told(mine, wanting[mine["id"]] if mine["id"] in out else None)
+            mine["found"] = wanting[mine["id"]] if mine["id"] in out else None
+        return mine and self._told(mine, mine["found"])
 
     @staticmethod
     def _told(mine, found):

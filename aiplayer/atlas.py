@@ -92,10 +92,10 @@ class Whereabouts:
         return None if rows is None else {int(zone): int(n) for zone, n in rows}
 
     def wanting(self):
-        """{number: {"name", "zone", "online"}} of everyone who said !pl and still wants a healer. None if that can't be found out."""
-        rows = self._query("SELECT c.charid, c.charname, c.pos_zone, a.charid IS NOT NULL FROM char_vars v JOIN chars c ON c.charid = v.charid "
+        """{number: {"name", "zone", "online", "asked"}} of everyone who said !pl and still wants a healer. None if that can't be found out."""
+        rows = self._query("SELECT c.charid, c.charname, c.pos_zone, a.charid IS NOT NULL, v.expiry FROM char_vars v JOIN chars c ON c.charid = v.charid "
                            "LEFT JOIN accounts_sessions a ON a.charid = c.charid WHERE v.varname = '[PL]Wanted' AND v.value = 1 AND (v.expiry = 0 OR v.expiry > UNIX_TIMESTAMP())", ())
-        return None if rows is None else {int(r[0]): {"name": r[1], "zone": int(r[2]), "online": bool(r[3])} for r in rows}
+        return None if rows is None else {int(r[0]): {"name": r[1], "zone": int(r[2]), "online": bool(r[3]), "asked": int(r[4])} for r in rows}
 
     def account(self, name):
         """The account number of a character, 0 if there is no such character, None if that can't be found out."""

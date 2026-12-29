@@ -87,9 +87,33 @@ class Sharing(unittest.TestCase):
         self.assertEqual(w.patient(1, "a", all)["id"], 9)
         self.assertEqual(w.patient(1, "b", all)["id"], 5)
         self.assertIsNone(w.patient(1, "c", all))
-        self.assertEqual(w.patient(2, "a", None)["out"], False)     # the database didn't answer
+        self.assertEqual(w.patient(2, "a", None), {"id": 9, "name": "P9", "zone": 100, "out": True})     # the database didn't answer
         self.assertEqual(w.patient(3, "c", all | {7: dict(all[9])})["id"], 7)
         self.assertIsNone(w.patient(4, "a", {5: all[5]}))           # !pl off
+
+    def test_asking_again(self):
+        w, bob = Ward(), {"name": "Bob", "zone": 100, "online": True, "asked": 500}
+        w.patient(0, "a", {1: bob})
+        self.assertIsNone(w.patient(1, "b", {1: bob}))
+        again = {1: bob | {"asked": 520}}
+        self.assertIsNone(w.patient(3, "a", again))
+        self.assertEqual(w.patient(4, "b", again)["id"], 1)         # another healer
+        self.assertIsNone(w.patient(20, "a", again))
+        # With nobody else free the same one comes back
+        w.healers = {}
+        third = {1: bob | {"asked": 540}}
+        w.patient(21, "b", again)
+        self.assertIsNone(w.patient(22, "b", third))
+        self.assertEqual(w.patient(29, "b", third)["id"], 1)
+
+    def test_a_new_patient_is_always_gone_to(self):
+        p, _ = healer(away=8)
+        p.patient = None
+        p._got_patient(9, {"id": 50, "name": "Bob", "zone": 100, "out": True})
+        p._look_after(10, 0.3)
+        self.assertEqual(p.sent, [(0x0B5, b"\0\0!pl go 50 100\0")])
+        p._look_after(10.3, 0.3)
+        self.assertEqual(p.sent[-1][0], 0x0E8)
 
     def test_city_and_logout_for_a_while(self):
         w, bob = Ward(cities={230}), {"name": "Bob", "zone": 230, "online": True}

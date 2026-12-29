@@ -136,3 +136,18 @@ class Teams(unittest.TestCase):
         self.assertTrue(found["c"][0]["alone"])
         self.assertFalse(found["d"][0]["alone"])
         self.assertNotIn("db_password", found["c"][0])
+
+
+class Stopping(unittest.TestCase):
+    def test_asked_twice_at_the_same_time(self):
+        from aiplayer.run import finisher
+        times = []
+
+        class Stop:
+            def set(self):
+                times.append(1)
+                self.finish()           # the second signal comes while the first one is handled
+        stop, player = Stop(), type("P", (), {"stopping": False})()
+        stop.finish = finisher(stop, [player])
+        stop.finish()
+        self.assertEqual((times, player.stopping), ([1], True))

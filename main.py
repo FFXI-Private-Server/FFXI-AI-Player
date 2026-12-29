@@ -35,11 +35,7 @@ def main():
     game, names, stop = run.Game(config), [p["name"] for p in config["players"]], threading.Event()
     players = [p for members in run.teams(config).values() if any(m["name"] in args.names for m in members) for p in run.team(members, names, game, Line(path))]
 
-    def finish(*_):
-        stop.set()
-        for p in players:
-            p.stopping = True
-
+    finish = run.finisher(stop, players)
     signal.signal(signal.SIGTERM, finish)
     signal.signal(signal.SIGINT, finish)
     run.play_all(players, stop, args.minutes and args.minutes * 60)

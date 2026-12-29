@@ -3,6 +3,7 @@ host = "127.0.0.1"
 server_dir = "@SERVER@"        # the game server's folder: packet tables, navmeshes and zone data
 comment = "AI player (run by the server). I can chat and join parties, but I can't trade."
 
+# most_playing = 250     # to start with fewer than there are
 db_host = "127.0.0.1"          # where the game database is
 
 ollama_url = "http://127.0.0.1:11434"

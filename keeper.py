@@ -70,12 +70,7 @@ def child(members, names, game):
     stop = threading.Event()
     players = []
 
-    def finish(*_):
-        stop.set()
-        for p in players:
-            p.stopping = True
-
-    signal.signal(signal.SIGTERM, finish)
+    signal.signal(signal.SIGTERM, run.finisher(stop, players))
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     players += run.team(members, names, game, Line(DESK, members[0].get("model")))
     if not stop.is_set():
@@ -170,6 +165,8 @@ class Keeper:
     def _next(self):
         """The next team to start: in the order of the config, so those who play in parties first."""
         now = time.monotonic()
+        if sum(len(t.names) for t in self.teams.values() if t.pid) >= self.config.get("most_playing", 9999):
+            return None
         return next((t for key, t in self.teams.items() if not t.pid and key not in self.stopped and now >= t.not_before), None)
 
     def _start(self, team):

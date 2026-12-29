@@ -140,6 +140,20 @@ def play(player, stop, delay=0, seconds=None):
         wait = min(wait * 2, 600)
 
 
+def finisher(stop, players):
+    """What to do when asked to stop. A second request can come in the middle of the first one, and would wait forever for its lock."""
+    asked = []
+
+    def finish(*_):
+        if asked:
+            return
+        asked.append(True)
+        for p in players:
+            p.stopping = True
+        stop.set()
+    return finish
+
+
 def play_all(players, stop, seconds=None, apart=2.5):
     threads = [threading.Thread(target=play, args=(p, stop, i * apart, seconds), name=p.name) for i, p in enumerate(players)]
     for t in threads:

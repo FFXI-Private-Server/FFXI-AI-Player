@@ -9,6 +9,8 @@ ExecStart=%h/ffxi/aiplayer/.venv/bin/python keeper.py run
 Restart=always
 RestartSec=30
 # They finish their fights, and logging out takes half a minute
+# Only the keeper is asked to stop; it asks the players
+KillMode=mixed
 TimeoutStopSec=200
 
 [Install]

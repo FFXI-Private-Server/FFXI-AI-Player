@@ -534,7 +534,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             if len(others) > 1:
                 facts.append(f"your job in this party: {self._role()}. {self._roles_said()}. The puller brings one monster at a time to the camp, the tank takes it first, and the healer stays back")
         if self.grouped:
-            facts.append(("you are" if self.leader is self else f"{self.leader.name} is") + " the party leader")
+            boss = self._person_leading()
+            facts.append(f"{boss} is the party leader and decides" if boss else ("you are" if self.leader is self else f"{self.leader.name} is") + " the party leader")
             facts.append("your party votes on things like pooling gil and trips to town; the majority wins, and on a tie the leader decides and has the final word")
             goal = self.c["goal_level"]
             facts.append("your party has leveled all six starting jobs to " + str(goal) if self.crew.turn[1] else
@@ -965,7 +966,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         me = self.me
         self._back_from_errand(now)
         online = [p for p in self.team if p is not self and p.free]
-        if now - self.last_invite > 6:
+        if self._person_leading():
+            self._ask_for_invites(now, online)
+        elif now - self.last_invite > 6:
             self.last_invite = now
             for p in online:
                 if len(me.party) < PARTY_SIZE and p.me.id not in me.party and not p.me.party_others and not p.me.event and not p.me.dead:

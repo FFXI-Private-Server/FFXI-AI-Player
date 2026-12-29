@@ -152,7 +152,9 @@ class P(Partying, Guests):
         self.net = NS(closed=False, entered=True)
         self.world = NS(slugs={100: "here"})
         self.c = {"ai_names": [n for n, _ in TEAM], "seekers": seekers, "whereabouts": whereabouts, "atlas": NS(apart=lambda a, b: 0), "goal_level": 25}
-    def send(self, kind, body=b""): self.sent.append(kind)
+    def send(self, kind, body=b""):
+        self.sent.append(kind)
+        self.bodies = [*getattr(self, "bodies", []), (kind, body)]
     def _tell(self, now, who, words, must=(), channel=3): self.said.append((who, words))
     def _say_to_party(self, now, words, *a, **k): self.said.append((None, words))
     def _team(self): return [p for p in self.team if p.free]
@@ -174,9 +176,9 @@ class Joining(unittest.TestCase):
         self.party([1, 2, 3, 4, 5, 6])
         self.boss, self.now = self.players[0], time.monotonic()
 
-    def party(self, ids):
+    def party(self, ids, leads=1, zone=0):
         for p in self.players:
-            p.me.party = {i: NS(id=i, name="Bob" if i == 50 else "", leader=i == 1) for i in ids} if p.me.id in ids else {}
+            p.me.party = {i: NS(id=i, name="Bob" if i == 50 else "", leader=i == leads, zone=zone if i == 50 else 0) for i in ids} if p.me.id in ids else {}
             p.me.party_others = [m for i, m in p.me.party.items() if i != p.me.id]
 
     def test_the_whole_way(self):
@@ -202,6 +204,51 @@ class Joining(unittest.TestCase):
         self.assertTrue(healer.benched)                                 # perhaps just a hiccup
         self.boss._host(self.now + 120)
         self.assertTrue(healer.free and not self.crew.company)
+
+    def with_bob(self):
+        self.flag_seen()
+        self.party([1, 3, 4, 5, 6, 50], zone=101)
+        self.boss._host(self.now + 9)
+        self.boss.said.clear()
+
+    def test_the_person_is_made_leader(self):
+        self.with_bob()
+        boss = self.boss
+        boss._host(self.now + 40)
+        self.assertNotIn(0x077, boss.sent)                              # still in another zone
+        self.party([1, 3, 4, 5, 6, 50])
+        boss._host(self.now + 41)
+        self.assertNotIn(0x077, boss.sent)
+        boss._host(self.now + 47)
+        self.assertEqual(boss.bodies[-1], (0x077, b"Bob".ljust(16, b"\0") + bytes(4)))
+        self.party([1, 3, 4, 5, 6, 50], leads=50)
+        for later in range(48, 100):
+            boss._host(self.now + later)
+        self.assertEqual((boss.sent.count(0x077), len(boss.said)), (1, 1))
+        self.assertIs(self.crew.leader, boss)                           # leads the AI players
+        self.assertTrue(all(p.leader.me.id in p.me.party for p in self.players if p.free))
+        # Bob gives it back: then that is what Bob wants
+        self.party([1, 3, 4, 5, 6, 50])
+        boss._host(self.now + 120)
+        self.assertEqual(boss.sent.count(0x077), 1)
+        # Bob leaves: all as before
+        self.party([1, 3, 4, 5, 6])
+        boss._host(self.now + 130)
+        boss._host(self.now + 150)
+        self.assertTrue(self.players[1].free and self.crew.leader is boss)
+
+    def test_nobody_is_invited_while_a_person_leads(self):
+        self.with_bob()
+        self.party([1, 3, 4, 5, 50], leads=50)
+        self.boss.sent.clear()
+        self.boss._welcome(self.now + 50, "Eve")
+        self.assertNotIn("Eve", self.crew.guests)
+        self.assertEqual(self.boss.said[-1][0], "Eve")
+        gone = self.players[5]
+        for later in (50, 60, 75, 80, 120):
+            self.boss._ask_for_invites(self.now + later, [gone])
+        self.assertEqual(sum("invite AIf again" in words for _, words in self.boss.said), 1)
+        self.assertNotIn(0x06E, self.boss.sent)
 
     def test_the_leader_looks_up_where_the_person_is(self):
         looked, boss = [], self.boss

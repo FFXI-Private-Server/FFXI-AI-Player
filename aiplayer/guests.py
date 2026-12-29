@@ -1,7 +1,7 @@
 """People who join an AI party.
 
 Someone with the looking-for-party flag up gets one party invite, from the nearest party. The AI player
-with the same job makes room and plays alone until they leave again. While a person is in the party there are no votes: what they say is done.
+with the same job makes room and plays alone until they leave again. The person is made the party's leader. While they are in it there are no votes: what they say is done.
 """
 import logging
 import re
@@ -10,7 +10,7 @@ import threading
 import time
 
 from .nav import distance
-from .net import LEVEL_SYNC
+from .net import LEVEL_SYNC, MAKE_LEADER
 
 log = logging.getLogger("guests")
 TELL, PARTY = 3, 4
@@ -23,6 +23,7 @@ ANSWER_TIME = 10 * 60
 JOIN_TIME = 5 * 60
 THINK_TIME = 90                 # how long an invite nobody asked for stays open
 INVITE_EVERY = 25
+HAND_OVER = 5                   # seconds a person is with them before they get to lead: the level sync is set first
 ORDER_LASTS = 6 * 3600
 SYNC_FROM = 10                  # the server doesn't sync to anyone lower
 # Jobs none of the AI players start with: whose place they take. Tanks for the warrior, and so on
@@ -115,12 +116,53 @@ class Guests:
     next_look = next_sync = 0.0
     call = None                         # (name, how many): someone called for players, and this group is the nearest
     asking_for = None                   # (name, the party's levels): whom it should ask to join
+    dropped = {}                        # who is no longer in a party that a person leads -> since when
     sync_told = None                    # who has heard about level sync
 
     def _guest(self, name):
         """The person's entry, if they are in this player's party."""
         g = self.crew.guests.get(name) if self.team else None
         return g if g and g["joined"] else None
+
+    # ---- a person leads ----
+
+    def _person_leading(self):
+        """The name of the person who leads this party, or None."""
+        return next((m.name for m in self.me.party_others if m.leader and m.name and m.name not in self.c["ai_names"]), None)
+
+    def _hand_over(self, now):
+        """Makes the person it invited the party's leader, once: if they pass it on, that is what they want."""
+        crew, me = self.crew, self.me
+        joined = {n: g for n, g in crew.guests.items() if g["joined"]}
+        boss = self._person_leading()
+        if boss in joined and not joined[boss].get("led"):
+            joined[boss]["led"] = True
+            log.info("%s leads the party now", boss)
+            self._say_to_party(now, f"{boss}, you're the party leader now. We go where you go.", (boss,), urgency=0)
+        if boss or any(g.get("led") for g in joined.values()) or not (me.id in me.party and me.party[me.id].leader):
+            return
+        for name, g in joined.items():
+            m = me.party.get(g["id"])
+            if not m or m.zone and m.zone != me.zone:
+                g["with_us"] = None             # still in another zone
+                continue
+            g["with_us"] = g.get("with_us") or now
+            if now - g["with_us"] > HAND_OVER and now > g.get("hand_at", 0) and not me.event:
+                g["hand_at"], crew.captain = now + 10, self
+                log.info("making %s the leader", name)
+                self.send(0x077, name.encode()[:15].ljust(16, b"\0") + bytes([0, MAKE_LEADER, 0, 0]))
+            return
+
+    def _ask_for_invites(self, now, online):
+        """Only the party's leader can invite, so they hear who has dropped out. Once for each."""
+        out = [p.name for p in online if p.me.id not in self.me.party and not p.me.party_others]
+        self.dropped = {n: self.dropped.get(n, now) for n in out}
+        for name, since in self.dropped.items():
+            if since and now - since > 20:
+                self.dropped[name] = 0          # said
+                boss = self._person_leading()
+                self._say_to_party(now, f"{boss}, {name} dropped out of the party. Can you invite {name} again?", (boss, name), urgency=1)
+                return
 
     # ---- the leader ----
 
@@ -144,12 +186,15 @@ class Guests:
                 log.info("%s didn't join", name)
                 self._tell(now, name, "I guess something came up, so we're carrying on. Send me a tell if you still want to join.", ("tell",))
                 del crew.guests[name]
+            elif self._person_leading():
+                del crew.guests[name]           # it can't invite any more
             elif now > g["invite_at"] and len(self.me.party) < PARTY_SIZE and not self.me.event and not self._still_here(g["out"]):
                 g["invite_at"] = now + (JOIN_TIME if g["unasked"] else INVITE_EVERY)
                 log.info("inviting %s", name)
                 self.send(0x06E, struct.pack("<IHBB", g["id"], 0, 0, 0))
+        self._hand_over(now)
         crew.asking = {n: t for n, t in crew.asking.items() if now - t < ANSWER_TIME}
-        if now > self.next_look:
+        if now > self.next_look and not self._person_leading():
             self.next_look = now + LOOK_EVERY
             self._look_for_people(now)
 
@@ -323,6 +368,9 @@ class Guests:
         """They want to join: whoever has the same job makes room. `unasked`: they only have their flag up; the party's levels."""
         crew, leader = self.crew, self.leader
         crew.asking.pop(name, None)
+        boss = self._person_leading()
+        if boss:
+            return None if unasked else self._tell(now, name, "A player leads our party, so I can't invite you. Another group may have room: just raise your looking-for-party flag.", None, channel)
         who = self.c["whereabouts"].person(name)
         if unasked and (not who or who["partied"] or self._steps_to(who["zone"]) is None):
             return

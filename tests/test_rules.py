@@ -80,7 +80,9 @@ class Rules(unittest.TestCase):
 
     def test_only_level_sync(self):
         self.allowed(0x077, b"Bob".ljust(16, b"\0") + bytes([0, 6, 0, 0]))
-        for kind, change in ((0, 0), (0, 4), (1, 2), (5, 1)):           # leader, quartermaster, linkshell, alliance
+        self.allowed(0x077, b"Bob".ljust(16, b"\0") + bytes(4))         # a person is made leader
+        self.refused(0x077, b"[AI]Bert".ljust(16, b"\0") + bytes(4))
+        for kind, change in ((0, 4), (1, 2), (5, 1)):           # quartermaster, linkshell, alliance
             self.refused(0x077, b"Bob".ljust(16, b"\0") + bytes([kind, change, 0, 0]))
 
     def test_chat_is_never_a_command(self):

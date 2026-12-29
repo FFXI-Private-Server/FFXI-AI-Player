@@ -45,6 +45,7 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
 - Someone with the looking-for-party flag up (`/invite` in the game) gets one party invite from the nearest group, and a tell saying who they are
   (`aiplayer/guests.py`). The AI player with the same job makes room and farms easy prey alone, near home, until they leave again. While a person is in the
   party there are no votes: what they say is done. They still get no gil or items.
+- A person who was invited is made the party's leader as soon as they are in the same zone (the level sync is set first). The AI players follow them, and ask them to invite whoever drops out.
 - With a person in the party, the leader sets the level sync to them if any AI player's level is higher (from level 10, a server rule). If the person leads, it asks them to set it.
 - Everyone in a party has a job (`aiplayer/roles.py`): one tanks, one pulls, one heals, the rest do damage. The puller starts once the person stands still. People can change that in chat: "I'll tank", "Tomo you pull", "stop pulling".
 - A person who joined is followed until they say something else. "Attack the Bumblebee" works for any monster near them.

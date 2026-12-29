@@ -69,6 +69,7 @@ class Crew:
         if len(players) > PARTY_SIZE:
             raise ValueError(f"A group can have {PARTY_SIZE} players at most, not {len(players)}: {', '.join(p.name for p in players)}")
         self.players, self.first_leader = players, first_leader
+        self.captain = None             # who made a person the party's leader, and leads the AI players since
         self.trip = None                # the open question or shopping trip
         self.errand = None              # the trip of one player who went shopping alone
         self.next_errand = 0.0
@@ -119,6 +120,12 @@ class Crew:
         leading = [p for p in free if len(p.me.party) > 1 and p.me.id in p.me.party and p.me.party[p.me.id].leader]
         if leading:
             return max(leading, key=lambda p: len(p.me.party))
+        if self.company:
+            # A person leads. One of those who are with them still has to speak for the AI players
+            people = {g["id"] for g in self.guests.values() if g["joined"]}
+            there = [p for p in free if people & set(p.me.party)]
+            if there:
+                return next((p for one in (self.captain, self.first_leader) for p in there if p is one), there[0])
         if self.first_leader in free or not free:
             return self.first_leader or self.players[0]
         return free[0]
@@ -340,8 +347,8 @@ class Partying:
         log.info("%s's order: %s", owner, what)
         self._say_to_party(now, f"{title} told us to {what}. {leader.name} leads the way.", (owner,), urgency=0)
         if leader is self:
-            return f"Yes, I'm the leader and I'm on it: we {what} now.", ("leader",)
-        return f"Yes! I told {leader.name}, our leader, and we {what} now.", (leader.name,)
+            return f"Yes, I'm on it: we {what} now.", None
+        return f"Yes! I told {leader.name}, who leads the way, and we {what} now.", (leader.name,)
 
     def _give_as_told(self, now, owner, channel, name, amount):
         """The owner wants gil to go to one of the AI players."""

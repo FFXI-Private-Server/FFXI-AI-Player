@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pymysql
 
+from .net import dial
+
 log = logging.getLogger("atlas")
 # {zone: [[scale x, offset x, scale z, offset z, then boxes of two corners]]}, one entry per map of the zone.
 # The numbers come from the community's map.ini for ApRadar (github.com/kosmika/ApRadar-Maps).
@@ -56,7 +58,8 @@ class Atlas:
 class Whereabouts:
     """Looks up a character's zone with a database login that can only read a few columns: see setup.py."""
 
-    def __init__(self, user=None, password=None):
+    def __init__(self, user=None, password=None, host="127.0.0.1"):
+        self.host = host
         self.login = (user, password) if user else None
 
     def zone(self, name):
@@ -91,13 +94,14 @@ class Whereabouts:
         if not self.login:
             return None
         try:
-            db = pymysql.connect(host="127.0.0.1", user=self.login[0], password=self.login[1], database="xidb", connect_timeout=2, read_timeout=2)
+            db = pymysql.connect(user=self.login[0], password=self.login[1], database="xidb", read_timeout=2, defer_connect=True)
+            db.connect(dial(self.host, 3306, 2))
             try:
                 with db.cursor() as c:
                     c.execute(question, values)
                     return c.fetchall()
             finally:
                 db.close()
-        except pymysql.MySQLError as e:
+        except (pymysql.MySQLError, OSError) as e:
             log.warning("could not look that up: %s", e)
             return None

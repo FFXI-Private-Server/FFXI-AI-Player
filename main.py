@@ -72,7 +72,7 @@ def main():
     catalogue = (HERE / "catalogue.json").read_text()
     players = []
     drops.load()
-    config["atlas"], config["whereabouts"] = Atlas(server), Whereabouts(config.pop("db_user", None), config.pop("db_password", None))
+    config["atlas"], config["whereabouts"] = Atlas(server), Whereabouts(config.pop("db_user", None), config.pop("db_password", None), config.pop("db_host", "127.0.0.1"))
     config["seekers"] = Seekers(config["whereabouts"])
     world = World(server, None)
     for group in config.pop("groups"):

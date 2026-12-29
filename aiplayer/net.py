@@ -99,6 +99,19 @@ def packet(kind, body=b"", sync=0):
     return struct.pack("<HH", kind | size << 9, sync) + body.ljust(size * 4 - 4, b"\0")
 
 
+def dial(host, port, timeout):
+    """A TCP connection with small segments: the way to the live servers loses packets over about 1330 bytes."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1200)
+        sock.settimeout(timeout)
+        sock.connect((host, port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
 class Lobby:
     """The login, character selection and hand-off to the game server."""
 
@@ -110,7 +123,7 @@ class Lobby:
         self.tls.check_hostname, self.tls.verify_mode = False, ssl.CERT_NONE
 
     def _connect(self, port):
-        return self.tls.wrap_socket(socket.create_connection((self.host, port), timeout=15), server_hostname=self.host)
+        return self.tls.wrap_socket(dial(self.host, port, 15), server_hostname=self.host)
 
     @staticmethod
     def _read(sock, size):

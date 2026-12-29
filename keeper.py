@@ -111,6 +111,12 @@ def newest_code():
     return max(p.stat().st_mtime for p in [*HERE.glob("aiplayer/*.py"), *HERE.glob("aiplayer/*.so"), *HERE.glob("*.json"), HERE / "keeper.py"])
 
 
+def in_order(config):
+    """The teams as the config lists the players: parties first, then all cities mixed, so that no city fills up before the others."""
+    place = {p["name"]: i for i, p in enumerate(config["players"])}
+    return {k: Team(m) for k, m in sorted(run.teams(config).items(), key=lambda t: (len(t[1]) < 6, min(place[m["name"]] for m in t[1])))}
+
+
 # ---- the keeper ----
 
 class Team:
@@ -124,7 +130,7 @@ class Team:
 class Keeper:
     def __init__(self):
         self.config = run.read_config()
-        self.teams = {k: Team(m) for k, m in run.teams(self.config).items()}
+        self.teams = in_order(self.config)
         self.stopped = set(json.loads(STOPPED.read_text())) if STOPPED.exists() else set()
         self.closing, self.nursery, self.short = asyncio.Event(), None, False
 

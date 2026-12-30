@@ -2,6 +2,7 @@
 import itertools
 import json
 import logging
+import random
 import re
 import threading
 import time
@@ -114,8 +115,11 @@ def team(members, names, game, line):
     return players
 
 
-def play(player, stop, delay=0, seconds=None):
-    """Keeps one player in the game."""
+SPREAD = 300                # when the game server restarts, everyone comes back within this many seconds, not all at once
+
+
+def play(player, stop, delay=0, seconds=None, spread=0):
+    """Keeps one player in the game. `spread` is this player's turn when many log in again together."""
     stop.wait(delay)
     wait, end = 30, time.monotonic() + seconds if seconds else None
     while not stop.is_set() and (not end or time.monotonic() < end):
@@ -129,15 +133,16 @@ def play(player, stop, delay=0, seconds=None):
             except Exception:
                 logging.exception("something went wrong while playing; logging out")
                 player.log_out()
-            if time.monotonic() - started > 60:
-                wait = 30
+            finally:
+                if time.monotonic() - started > 60:
+                    wait = 30
         except (LoginError, OSError) as e:
             logging.warning("%s", e)
         if end and time.monotonic() >= end:
             return
         if not stop.is_set():
-            logging.info("logging in again in %d seconds", wait)
-        stop.wait(wait)
+            logging.info("logging in again in %d seconds", wait + spread)
+        stop.wait(wait + spread)
         wait = min(wait * 2, 600)
 
 
@@ -156,7 +161,9 @@ def finisher(stop, players):
 
 
 def play_all(players, stop, seconds=None, apart=2.5):
-    threads = [threading.Thread(target=play, args=(p, stop, i * apart, seconds), name=p.name) for i, p in enumerate(players)]
+    # A team comes back together. Healers don't wait their turn, because people wait for them.
+    turn = 0 if any(p.c.get("heals") for p in players) else random.uniform(0, SPREAD)
+    threads = [threading.Thread(target=play, args=(p, stop, i * apart, seconds, turn + i * apart), name=p.name) for i, p in enumerate(players)]
     for t in threads:
         t.start()
     for t in threads:

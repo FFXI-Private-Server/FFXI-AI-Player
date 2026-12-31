@@ -619,7 +619,7 @@ class Shopping:
                 self.gift = [other, gil, "wait", now]
             return True
         if self.give_order:
-            return self._hand_over(now)
+            return self._hand_over_gil(now)
         trip = self.crew.trip if self.team else None
         if now < self.next_gift or not trip or not trip.short or trip.giver or self.name in trip.short or self.nav_zone != trip.stop["zone"]:
             return False
@@ -639,7 +639,7 @@ class Shopping:
         self.send(TRADE_REQUEST, struct.pack("<IHH", other.me.id, other.me.index, 0))
         return True
 
-    def _hand_over(self, now):
+    def _hand_over_gil(self, now):
         """Does what the owner said: walks up to the teammate and trades the gil."""
         order = self.give_order
         other, gil = order["to"], min(order["gil"], self.me.gil)

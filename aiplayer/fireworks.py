@@ -13,7 +13,7 @@ class Fireworks:
 
     to_celebrate = ()           # when it reached each new level that hasn't had its firework yet
 
-    def _new_level(self, now):
+    def _plan_firework(self, now):
         self.to_celebrate = (*self.to_celebrate, now)
 
     def _celebrate(self, now):

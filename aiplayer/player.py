@@ -59,6 +59,7 @@ PROVOKE = 35
 AGAIN = {"drain": 60, "sleep": 30, "regen": 12, "guard all": 15, "guard": 5, "enchant": 10, "banish": 15}      # seconds between two casts
 STUCK_FOR, STUCK_GAP = 300, 90      # seconds without a way, and the longest pause between two tries
 # The strongest thing each job can do, once an hour: Mighty Strikes, Hundred Fists, Benediction, Manafont, Chainspell, Perfect Dodge
+BENEDICTION, BENEDICTION_FAR = 12.5, 30     # yalms: it reaches 14; how far off someone can be to run there first
 LAST_RESORT, HOUR = {1: 16, 2: 17, 3: 18, 4: 19, 5: 20, 6: 21}, 3600
 # By the skill of the weapon in hand: Combo, Wasp Sting, Fast Blade, Shining Strike, Heavy Swing
 WEAPONSKILL = {1: 1, 2: 16, 3: 32, 11: 160, 12: 176}
@@ -113,6 +114,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.resting = False
         self.stood_up = 0               # times it asked to stand up without the server showing it
         self.last_cast = self.casting_until = 0.0
+        self.saving = (0.0, 0.0)        # running to use Benediction: since when, last step
         self.recast, self.next_resort, self.next_sit, self.next_back, self.backing = {}, 0.0, 0.0, 0.0, ()
         self.moving = 0
         self.dead_since = self.event_since = None
@@ -295,7 +297,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             log.info("gained %d experience", gained)
         elif number == LEVEL_UP and me.id in (actor, target):
             self.counts["levels"] += 1
-            self._new_level(now)
+            self._plan_firework(now)
             self.send(0x061, bytes(4))
             self._remember(f"reached level {a}")
             self._react(now, f"You just reached level {a}. Tell them.", 0.6)
@@ -1031,16 +1033,45 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.action(0x07, mob, WEAPONSKILL[weapon["skill"]])
             self.last_attack = now
 
+    def _run_to_save(self, now, places):
+        """Runs in among the party before Benediction, which only reaches 14 yalms. True while it runs, for a few seconds at most."""
+        me = self.me
+        if self.bound or all(distance(at, me.pos) < BENEDICTION for at in places):
+            return False
+        since, last = self.saving if now - self.saving[1] < 2 else (now, now - 0.1)
+        if now - since > 5:
+            return False
+        self.saving = since, now
+        middle = tuple(sum(at[i] for at in places) / len(places) for i in range(3))
+        route = self.nav.walk(me.pos, middle) if self.nav else []
+        if not route or distance(me.pos, middle) < 2:
+            return False
+        self.path, self.backing = route[1:] or [middle], ()
+        self._walk(min(now - last, 0.5), stop=1.5)
+        self.path = []
+        return True
+
     def _last_resort(self, now):
         """The ability it has once an hour, when someone in the party is about to die. True if it used it."""
         me, mob = self.me, self.target
-        if now < self.next_resort or me.job not in LAST_RESORT or me.status == HEALING:
+        if now < self.next_resort or me.job not in LAST_RESORT or me.status == HEALING and me.job != 3:
             return False
-        near = [m.hpp for m in me.party_others if m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < REACH]
-        if not near or not 0 < min([me.hpp, *(h for h in near if h > 0)]) < 25:
+        near = [(m.hpp, me.entities[m.id].pos) for m in me.party_others if m.id in me.entities and m.hpp > 0 and distance(me.entities[m.id].pos, me.pos) < BENEDICTION_FAR]
+        if not near or min(me.hpp, *(h for h, _ in near)) >= 25:
             return False
         if me.job != 3 and (not mob or mob.hpp < 25):       # the others can only win the fight sooner
             return False
+        if me.job == 3:
+            if me.status == HEALING:
+                if now >= self.next_sit:
+                    self.next_sit = now + 1
+                    self.send(0x0E8, struct.pack("<I", 2))
+                return True
+            if self._run_to_save(now, [at for _, at in near]):
+                return True
+            if min([me.hpp, *(h for h, at in near if distance(at, me.pos) < BENEDICTION)]) >= 25:
+                return False                                # can't get to the one it is for: a cure reaches further
+        self._position()                                    # the server has to know where it is by now
         self.next_resort = now + HOUR
         self.action(0x09, me, LAST_RESORT[me.job])
         self.casting_until, self.path = now + 1.5, []

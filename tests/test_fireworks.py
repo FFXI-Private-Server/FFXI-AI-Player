@@ -16,8 +16,8 @@ class Celebrating(unittest.TestCase):
     def test_one_for_each_level(self):
         p = P({3: 640, 5: FIREWORK})
         self.assertFalse(p._celebrate(0))
-        p._new_level(1)
-        p._new_level(2)
+        p._plan_firework(1)
+        p._plan_firework(2)
         self.assertTrue(p._celebrate(10))
         self.assertTrue(p._celebrate(20))
         self.assertFalse(p._celebrate(30))
@@ -27,7 +27,7 @@ class Celebrating(unittest.TestCase):
     def test_gets_up_first(self):
         p = P({5: FIREWORK})
         p.me.status = KNEELING
-        p._new_level(1)
+        p._plan_firework(1)
         self.assertTrue(p._celebrate(2))
         self.assertEqual(p.sent[0][0], 0x0E8)
         p.me.status = 0
@@ -36,7 +36,7 @@ class Celebrating(unittest.TestCase):
 
     def test_without_any_or_much_later(self):
         p = P({})
-        p._new_level(1)
+        p._plan_firework(1)
         self.assertFalse(p._celebrate(2))
         p.me.items = {5: FIREWORK}
         self.assertFalse(p._celebrate(700))

@@ -94,6 +94,7 @@ class Healing(unittest.TestCase):
             p.me.entities[id].pos = (12.0, 0.0, 0.0)
             p.me.party_others.append(Member(id, id, name, hpp=health, hp=3 * health))
         p.target, p.last_cast, p.next_resort, p.next_sit, p.next_back, p.backing, p.weakened = mob, 0.0, 0.0, 0.0, 0.0, (), set()
+        p.saving, p.bound, p.moving, p.path, p.backing = (0.0, 0.0), None, 0, [], ()
         return p
 
     def did(self, p):
@@ -129,6 +130,27 @@ class Healing(unittest.TestCase):
         self.assertEqual(self.did(p), (60, 3, CURE_III))
         p = self.in_party(war=0, thf=90)                # nobody left to save
         self.assertFalse(p._cast(10))
+
+    def test_runs_in_before_benediction(self):
+        p = self.in_party(war=20, thf=90)
+        p.nav, p.me.speed, p.me.mpp, p.me.mp = NS(walk=lambda a, b: [a, b], height=lambda at: at[1]), 5, 1, 0
+        p.me.entities[60].pos, p.me.entities[61].pos, p.me.status = (17.0, 0.0, 0.0), (18.0, 0.0, 0.0), HEALING
+        self.assertTrue(p._cast(10))
+        self.assertEqual(p.sent, [(0x0E8, struct.pack("<I", 2))])       # up, even without any magic
+        p.me.status, now = 0, 10
+        while p.next_resort == 0 and now < 15:
+            now += 0.1
+            self.assertTrue(p._cast(now))
+        self.assertEqual(self.did(p), (1, 9, 18))
+        self.assertLess(max(distance(p.me.entities[i].pos, p.me.pos) for i in (60, 61)), 13)
+        self.assertLess(now, 12)
+
+    def test_no_benediction_where_it_reaches_nobody(self):
+        p = self.in_party(war=20, thf=90)
+        p.nav = NS(walk=lambda a, b: [])                   # no way there
+        p.me.entities[60].pos = (17.0, 0.0, 0.0)
+        self.assertTrue(p._cast(10))
+        self.assertEqual(self.did(p)[1], 3)                             # a cure reaches
 
     def test_the_others_use_theirs_in_a_fight(self):
         mob = Entity(900, 90)

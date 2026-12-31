@@ -157,6 +157,20 @@ class Healing(unittest.TestCase):
             with self.assertRaises(Refused):
                 check_allowed(0x0B5, b"\0\0" + text + b"\0", 1, heals=True)
 
+    def test_comes_down_to_the_ground_while_it_waits(self):
+        """The zone lets it in 2.5 yalms up in the air. It takes a few steps, and stands around instead of kneeling."""
+        p, _ = healer()
+        p.patient, p.nav_zone, p.me.status = None, "windurst_woods", HEALING
+        p.me.pos, p.me.mpp = (124.0, -7.7, -38.1), 100
+        p.nav = NS(height=lambda spot: -5.2, random=lambda around, reach: (118.0, -5.2, -38.0), there_and_back=lambda a, b: True, path=lambda a, b: [a, b])
+        p._look_after(10, 0.3)
+        self.assertEqual(p.sent[-1], (0x0E8, struct.pack("<I", 2)))     # gets up first
+        p.me.status = 0
+        for i in range(20):
+            p._look_after(12 + i * 0.3, 0.3)
+        self.assertEqual((round(p.me.pos[0]), p.me.pos[1]), (118, -5.2))
+        self.assertEqual(len(p.sent), 1)
+
     def test_waits_while_they_are_in_town(self):
         p, _ = healer(health=10)
         p.patient["out"] = False

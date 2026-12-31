@@ -6,6 +6,7 @@ From there it follows them, cures them and sits down to rest between the cures. 
 its level would take away their experience.
 """
 import logging
+import random
 import struct
 import time
 
@@ -49,6 +50,7 @@ class Healer:
     patient, fetch = None, False        # fetch: have the server move it there, however near they seem
     next_ask_patient = next_go = next_sit = next_back = 0.0
     next_look, ailments = 0.0, {}       # ailments: {"sleep" or "poison": when the server said so}
+    waits_at, next_stroll = None, 0.0   # where it waits in town: (zone, place)
     backing = ()                        # its way out of the reach of what they fight
 
     @property
@@ -124,8 +126,23 @@ class Healer:
         self.send(0x0B5, bytes([0, 0]) + f"!pl go {self.patient['id']} {self.patient['zone']}".encode() + b"\0")
 
     def _wait_at_home(self, now, dt):
+        me = self.me
         if self.nav_zone == self.c["home"] and not self.path:
-            return self._sit(now)
+            if not self.waits_at or self.waits_at[0] != self.nav_zone or distance(me.pos, self.waits_at[1]) > 40:
+                self.waits_at, self.next_stroll = (self.nav_zone, me.pos), 0.0
+            if now < self.next_stroll:
+                # Kneels only to get its magic back. The rest of the time it stands around like anyone else
+                return self._sit(now) if me.mpp < 95 or me.hpp < 95 else self._stand(now)
+            if not self._stand(now):
+                return
+            # The first steps matter: a zone lets everyone in above the ground, and only walking brings them down to it
+            self.next_stroll = now + random.uniform(60, 180)
+            spot = self.nav.random(self.waits_at[1], 10)
+            if spot and distance(spot, me.pos) > 2 and self.nav.there_and_back(me.pos, spot):
+                self._go(spot)
+            else:
+                self.next_stroll = now + 2
+            return
         if not self._stand(now):
             return
         if self.path:

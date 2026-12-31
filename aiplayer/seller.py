@@ -169,7 +169,7 @@ class Seller:
                 self.path, self.next_ask_desk = [], now + ASK_EVERY
                 self.brain.tell("at seller", name=self.name, seller=v["name"], number=me.id, gil=v["gil"])
             return True
-        if (now < self.next_ask_desk or not self.nav_zone or self.world.monsters(self.nav_zone) or self._with_people() or self.gift
+        if (now < self.next_ask_desk or not self.nav_zone or self.world.monsters(self.nav_zone) or self._with_people() or self.gift or len(self.me.items) >= BAG      # the server gives no gil to a full bag
                 or time.time() - self.memory.get("helped", 0) < AGAIN_AFTER):
             return False
         self.next_ask_desk = now + 20

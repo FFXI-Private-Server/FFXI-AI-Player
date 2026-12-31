@@ -103,3 +103,10 @@ Characters are marked with the character variable `AIPlayer`, which keeps them o
 
 A [LandSandBoat](https://github.com/LandSandBoat/server) game server on the same machine (`server_dir`), and [Ollama](https://ollama.com) with the model in `config.toml`.
 The map squares in `aiplayer/maps.json` come from the community's `map.ini` for ApRadar ([kosmika/ApRadar-Maps](https://github.com/kosmika/ApRadar-Maps)).
+
+## Teleports
+
+From level 10, players in a town teleport to an outpost, Selbina or Mhaura when that saves at least two zones of walking (`teleports.py`, `!ai go` on the server).
+They never do so while a person of their party is in the same zone.
+
+`keeper.py restart all` leaves teams with a person in their party alone until that person has left: a restart throws them out, and only the person could invite them again.

@@ -270,16 +270,36 @@ class Keeper:
         self._note_stopped()
         if everyone:
             asyncio.get_running_loop().create_task(self._roll(list(chosen.values())))
-            return "Restarting everyone, twenty at a time."
+            return "Restarting everyone, twenty at a time. Teams with a person in their party follow when that person has left."
         for t in chosen.values():
             self._stop(t)
         return "Restarting " + ", ".join(n for t in chosen.values() for n in t.names) + ". Logging out takes half a minute."
 
     async def _roll(self, teams):
+        # A restart would throw them out of the party, and only the person could invite them again
+        waiting = [t for t in teams if self._with_person(t)]
+        teams = [t for t in teams if t not in waiting]
         for i in range(0, len(teams), 20):
             for t in teams[i:i + 20]:
                 self._stop(t)
             await asyncio.sleep(45)
+        self.waiting = waiting
+        while self.waiting is waiting and waiting:      # until a newer `restart all`
+            for t in [t for t in waiting if not self._with_person(t)]:
+                waiting.remove(t)
+                self._stop(t)
+            await asyncio.sleep(20)
+
+    def _with_person(self, team):
+        """Whether someone who isn't an AI player is in this team's party, going by what its players wrote down last."""
+        for name in team.names:
+            path = Path(self.config["data_dir"]) / f"{name}.json"
+            try:
+                if time.time() - path.stat().st_mtime < 60 and any(not n.startswith("[AI]") for n in json.loads(path.read_text()).get("party", ())):
+                    return True
+            except (OSError, ValueError):
+                pass
+        return False
 
     async def do_stop(self, names):
         chosen = self._find(names)

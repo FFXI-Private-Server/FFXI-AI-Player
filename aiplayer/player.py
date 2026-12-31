@@ -29,6 +29,7 @@ from .roles import Roles
 from .shopping import Shopping
 from .state import State
 from .seller import Seller, stock
+from .teleports import Teleports
 from .town import Town
 from .guests import Guests, calls_for
 from .healer import Healer
@@ -60,7 +61,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
@@ -98,6 +99,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.foe_on, self.pull, self.person_at = {}, None, (None, 0.0)
         self.ready_at = self.leaving_at = self.busy_until = 0.0
         self.resting = False
+        self.stood_up = 0               # times it asked to stand up without the server showing it
         self.last_cast = self.casting_until = 0.0
         self.recast = {}
         self.moving = 0
@@ -844,6 +846,17 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if self.resting and not healing and now - self.last_attack > 5:
             self.send(0x0E8, struct.pack("<I", 1))
             self.last_attack = now
+        if not healing:
+            self.stood_up = 0
+        elif not self.resting and now >= self.busy_until and now - self.last_attack > 2:
+            # Sitting without meaning to, after a lost connection for one: it would sit there for good
+            if self.stood_up >= 3:
+                log.info("the server still shows it sitting: carrying on")
+                me.status = self.stood_up = 0
+                return False
+            self.send(0x0E8, struct.pack("<I", 2))
+            self.last_attack = now
+            self.stood_up += 1
         return self.resting or healing
 
     # ---- fighting ----
@@ -1141,6 +1154,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if self.nav_zone == slug and not goal:
             return True
         if time.monotonic() < self.no_way_until:
+            return False
+        if not door and self._teleport(slug, goal):
             return False
         line = next((l for l in self.world.exits.get(self.nav_zone, ()) if l[0] == door), None) if door else None
         if line and distance(self.me.pos, line[1]) >= 6 and not self.nav.there_and_back(self.me.pos, line[1]):

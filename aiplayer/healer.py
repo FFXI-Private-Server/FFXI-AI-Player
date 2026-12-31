@@ -1,7 +1,7 @@
 """Healers: level 50 white mages of the AI players who keep beginners healed.
 
 Someone below level 10 says !pl outside a city (scripts/commands/pl.lua on the server). The desk sees it in the database and gives
-them a free healer, which says "!pl go": the server moves it to them. That is the only command an AI player can use, see net.py.
+them a free healer, which says "!pl go": the server moves it to them. Commands other than this and "!ai go" are refused, see net.py.
 From there it follows them, cures them and sits down to rest between the cures. It never fights, and never joins their party:
 its level would take away their experience.
 """

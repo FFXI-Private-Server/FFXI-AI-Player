@@ -259,6 +259,12 @@ class World:
         way = self.way(here, there, spot, goal)
         return way[0] if way else None
 
+    @functools.lru_cache(maxsize=None)
+    def onward(self, here, there, spot):
+        """How many zone lines from a spot to another zone, or None."""
+        way = self.way(here, there, spot)
+        return None if way is None else len(way)
+
     def way(self, here, there, spot, goal=None):
         """The zone lines to walk through, on the way with the fewest zones. None if there is no way.
         With a goal, it ends in the part of the zone where that is: North Gustaberg's two halves only connect through other zones."""

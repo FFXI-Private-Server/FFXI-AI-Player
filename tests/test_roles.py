@@ -80,7 +80,7 @@ class P(Roles):
         self.last_provoke = self.last_cast = self.casting_until = self.busy_until = 0.0
         self.c, self.shops, self.talking_to = {"ai_names": AI}, {"spells": {}}, {}
         self.nav = NS(walk=lambda a, b: [a, b])
-        self.world = NS(monsters=lambda z: {900: "Bee"}, title=str.title)
+        self.world = NS(hunters=lambda z: {}, monsters=lambda z: {900: "Bee"}, title=str.title)
         self.acted, self.sent, self.outbox = [], [], []
     def _alone(self): return False
     def _monster(self, id): return "Bee"
@@ -116,6 +116,68 @@ def party():
         p.me.party_others = [m for m in members if m.id != p.me.id]
         p.me.entities = {i: Entity(i, i, player=True) for i in (1, 2, 3, 4, 5, 50) if i != p.me.id} | {900: mob}
     return players, mob
+
+
+class Camp(unittest.TestCase):
+    def setUp(self):
+        self.players, self.mob = party()
+        self.now = time.monotonic()
+        for p in self.players:
+            p.new_tasks, p.following, p.no_way_until, p.bound, p.helping = [], 50, 0.0, None, {"name": "Kbtaru"}
+            p._new_task = p.new_tasks.append
+            p.me.entities[50].pos = (2.0, 0.0, 0.0)
+
+    def hear(self, text):
+        for p in self.players:
+            self.assertTrue(p._hears_roles(self.now, 4, "Kbtaru", text), text)
+
+    def test_nobody_runs_out_until_someone_is_told_to(self):
+        self.hear("camp here")
+        for p in self.players:
+            self.assertEqual(p.camp["pos"], (2.0, 0.0, 0.0))
+            self.assertIsNone(p.following)
+            for i in range(60):
+                self.assertFalse(p._pull_for_person(self.now + i))
+        self.assertIn("Nobody pulls", self.players[0].said[-1])
+        self.hear("kuku pull")
+        thief = self.players[4]
+        self.assertFalse(thief.no_pull)
+        self.assertTrue(thief._pull_for_person(self.now + 61))
+        self.assertTrue(thief.camp)
+        self.assertEqual(thief._camp_spot(), (2.0, 0.0, 0.0))
+
+    def test_in_one_line(self):
+        self.hear("camp here, ill pull")
+        self.assertEqual(self.players[4].claims["puller"], "Kbtaru")
+        self.assertIn("You pull", self.players[0].said[-1])
+        self.hear("camp here and kuku pulls")
+        self.assertEqual(self.players[4].claims["puller"], AI[4])
+        self.assertFalse(self.players[4].no_pull)
+
+    def test_they_wait_for_the_person_who_pulls(self):
+        self.hear("camp here ill pull")
+        monk = self.players[1]
+        person = next(m for m in monk.me.party_others if m.id == 50)
+        monk.foes, monk.foe_on = {900: self.now}, {900: 50}
+        self.assertTrue(monk._hold(self.now, self.mob))
+        person.hpp = 30                                     # in trouble
+        self.assertFalse(monk._hold(self.now, self.mob))
+        person.hpp, self.mob.pos = 100, (8.0, 0.0, 0.0)     # it is here
+        self.assertFalse(monk._hold(self.now, self.mob))
+
+    def test_they_go_back_to_it_and_it_ends(self):
+        self.hear("camp here")
+        monk = self.players[1]
+        monk.me.pos = (40.0, 0.0, 0.0)
+        for i in range(60):
+            self.assertTrue(monk._at_camp(self.now + i, 0.5))
+        self.assertLess(distance(monk.me.pos, (2.0, 0.0, 0.0)), 6)
+        monk.nav_zone = "elsewhere"
+        self.assertFalse(monk._at_camp(self.now, 0.5))
+        self.assertIsNone(monk.camp)
+        self.assertTrue(self.players[0]._hears_roles(self.now, 4, "Kbtaru", "break camp"))
+        self.assertFalse(self.players[0].no_pull)
+        self.assertIsNone(self.players[0].camp)
 
 
 class Pulling(unittest.TestCase):

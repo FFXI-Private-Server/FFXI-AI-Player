@@ -63,7 +63,7 @@ class Together(unittest.TestCase):
             def __init__(self, name, id, city, gil, line):
                 self.name, self.c, self.nav_zone, self.brain, self.answers = name, {"city": city, "friends": set()}, "town", line, queue.Queue()
                 self.me = NS(id=id, index=id, gil=gil, pos=(0.0, 0.0, 0.0), entities={}, party_others=[])
-                self.world, self.memory, self.sent, self.crew, self.team = NS(monsters=lambda z: {}), {}, [], NS(trip=None, next_trip=9.0), []
+                self.world, self.memory, self.sent, self.crew, self.team = NS(hunters=lambda z: {}, monsters=lambda z: {}), {}, [], NS(trip=None, next_trip=9.0), []
                 self.net, self.gift, self.give_order, self.path = NS(asked_by=None), None, None, []
                 self.counts, self.crew.next_errand = {"gil_shared": 0}, 0.0
                 self._with_people, self._remember, self._keep = (lambda: False), (lambda *a: None), self.memory.__setitem__

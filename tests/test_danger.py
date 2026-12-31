@@ -17,7 +17,7 @@ class P(Danger, Boss):
         self.nav_zone, self.leaving_at = "here", 0
         self.levels = {900: 10, 901: 10, 902: 25}
         self._can = lambda what, now: False
-        self.world = NS(monsters=lambda z: {900: "Bee", 901: "Yagudo", 902: "Dragon"}, notorious=lambda z: {}, spawn_levels=lambda z: self.levels, exits={"here": [LINE]}, title=lambda s: s.replace("_", " "))
+        self.world = NS(hunters=lambda z: {}, monsters=lambda z: {900: "Bee", 901: "Yagudo", 902: "Dragon"}, notorious=lambda z: {}, spawn_levels=lambda z: self.levels, exits={"here": [LINE]}, title=lambda s: s.replace("_", " "))
         self.nav = NS(path=lambda a, b: [a, b])
         self.c = {"ai_names": ["[AI]Bert", "[AI]Lana"]}
     def _hold(self, now, mob): return False

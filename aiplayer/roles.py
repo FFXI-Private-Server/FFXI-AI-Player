@@ -4,6 +4,7 @@ The puller fetches one monster at a time to the camp, which is wherever the lead
 The tank takes it first; the others wait a moment, so that it stays on the tank.
 """
 import logging
+import math
 import random
 import re
 
@@ -26,6 +27,8 @@ CAMP = 12               # a monster this close to the camp has arrived
 GO_TIME, BACK_TIME = 45, 40
 STANDS_STILL = 7        # seconds until a person who stopped walking wants a fight here
 TANK_FIRST = 4          # seconds the others leave it to the tank
+CAMP_LEASH = 6          # they stand this close to the camp
+HELP_AT_CAMP = 50       # a person who pulls gets help away from the camp only below this health
 ABOVE_LOWEST = 5        # a pulled monster is at most this many levels above the lowest in the party
 
 TAKE = re.compile(r"\b(i'?ll|i will|let me|i can|i wanna|i want to|i'?m|i am)\s+(be\s+|do\s+)?(the\s+|a\s+)?(tank|pull|heal)(ing|er|s)?\b(?!\s+(low|full|level))", re.I)
@@ -37,6 +40,15 @@ READY = re.compile(r"^\W*((i'?m|im|i am|we'?re|we are|all|ok|okay)\s+)*(ready|rd
 WHAT = re.compile(r"\bpull(?:ing)?\s+(?:us\s+|me\s+)?(?:(?:a|an|the|that|some|one|another|more|of|those|these)\s+)*([a-z][a-z' ]{2,30})", re.I)
 NOT_A_MONSTER = {"please", "plz", "pls", "now", "again", "one", "more", "for", "from", "here", "something", "anything", "stuff", "mobs", "mob", "monster", "monsters", "next", "when", "and", "then", "with", "them", "him", "her", "it", "to", "back", "everything", "guys", "man", "bro", "already"}
 SHORT = {"mandy": "mandragora", "quadavs": "quadav", "goblins": "goblin", "gobbies": "goblin", "gobby": "goblin", "bunny": "hare"}
+# "Camp here": this is the place, stay around it, and don't run off to pull. "Camp Leaping Lizzy" is something else.
+CAMP_HERE = re.compile(r"^\W*((ok|okay|guys|all|everyone|lets|let'?s|we|we'?ll|please|can we|should|just|set up|set|make|new|move|the|our|a|to) )*camp(ing)?( (up|it|is|spot|site))*( (right )?(here|there))?\W*(please|pls|plz)?\W*$|"
+                       r"\b(camp(ing)?|camp spot|camp is)\b.{0,12}\b(here|this (spot|area|place)|right there)\b|\bthis is (our|the|where).{0,12}\b(camp|stay|staying|fight|fighting)\b|"
+                       r"\b(stay|hang|stick|remain) (around|in|near|at|by|close to) (here|this|the camp|camp)\b|\b(don'?t|do not|never) (leave|run off|run out|wander|go away)\b.{0,16}\b(area|spot|camp|here|place)\b|\bhold this (spot|area|place|camp)\b", re.I)
+CAMP_OVER = re.compile(r"\b(break|leave|end|stop|no more|forget) (the |this |our )?camp(ing)?\b|\bcamp is over\b", re.I)
+TO_CAMP = re.compile(r"\b(back|return|get|go|come|run)( back)? to (the |our )?camp\b", re.I)
+COME = re.compile(r"\b(come|get|run) (back|here|over here|on back|to me|with me)\b|\bfollow me\b|\bon me\W*$|\bcome to [a-z]{3,15}\W*$|\bgather\b|\bregroup\b|\b(pull|fall) back\b", re.I)
+WITH_ME = re.compile(r"\b(follow|with me)\b", re.I)
+PULL_BACK = re.compile(r"\bpull(ing)? back\b", re.I)
 SYNC = re.compile(r"(level|lvl|lv) ?-?sync|\bsync\b", re.I)
 NO_SYNC = re.compile(r"\b(stop|end|no|dont|don't|cancel|remove|without|off)\b", re.I)
 CHASED = re.compile(r"\bchased by (?:an? |the )?([A-Z][\w' -]+?)(?:\s+at\b|[!.:(]|$)")
@@ -65,7 +77,7 @@ def assign(members, claims=None):
 
 def order_of(text, ai_names):
     """What a person says about the roles: ("take", role), ("give", role, AI name), "stop", "who", ("pull", what or None) or None."""
-    if len(text.split()) > 12:
+    if len(text.split()) > 12 or PULL_BACK.search(text):
         return None
     if STOP.search(text):
         return "stop"
@@ -109,6 +121,7 @@ class Roles:
     rest_until = 0.0                    # a person said to rest: until everyone is healed, or this time
     ready_until = 0.0                   # a person said they are ready: no need to wait until they stand still
     level_seen = 0
+    camp = None                         # {"zone", "pos", "by"}: a person said to camp here
     why_not = ("", 0.0)                 # why it isn't pulling, and when that was last logged
     asked_to_pull = False               # a person asked, and has not seen a pull or heard why not
     wanted = None                       # the kind of monster a person asked for
@@ -142,7 +155,9 @@ class Roles:
     # ---- the puller ----
 
     def _camp_spot(self):
-        """Where the monsters go: to the person, if there is one here, else to the leader."""
+        """Where the monsters go: to the camp a person chose, else to the person, if there is one here, else to the leader."""
+        if self.camp and self.camp["zone"] == self.nav_zone:
+            return self.camp["pos"]
         entities = self.me.entities
         people = [entities[m.id] for m in self.me.party_others if m.name not in self.c["ai_names"] and m.id in entities]
         if people:
@@ -205,10 +220,13 @@ class Roles:
         if self.path or (self.task and self.task["kind"] != "hunt"):
             return self._cannot_pull(now, "busy walking" if self.path else "busy with something else", tell=False)
         here = next((me.entities[m.id] for m in people if m.id in me.entities), None)
-        if not here or apart(here.pos, me.pos) > 25 or not self.world.monsters(self.nav_zone):
+        camped = self.camp and self.camp["zone"] == self.nav_zone and apart(self.camp["pos"], me.pos) < 25 and bool(self.world.monsters(self.nav_zone))
+        if not camped and (not here or apart(here.pos, me.pos) > 25) or not self.world.monsters(self.nav_zone):
             self.person_at = (None, now)
             return self._cannot_pull(now, "too far from you" if self.world.monsters(self.nav_zone) else "there are no monsters in this area")
-        if self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:
+        if camped:
+            self.person_at = (self.camp["pos"], now - STANDS_STILL)
+        elif self.person_at[0] is None or distance(here.pos, self.person_at[0]) > 4:
             self.person_at = (here.pos, now)
         if now < self.rest_until or now - self.person_at[1] < STANDS_STILL and now > self.ready_until or now < self.next_pull or now < self.busy_until:
             return False
@@ -306,7 +324,7 @@ class Roles:
             self.last_provoke = now
             return True
         spells = [(s["mp"], k, s) for k, s in self.shops["spells"].items() if k in me.spells and s["kind"] in ("weaken", "nuke") and me.mp >= s["mp"] and s["jobs"].get(me.job, 99) <= me.level]
-        if spells and away < 18 and now - self.last_cast > 7:
+        if spells and away < 18 and now - self.last_cast > 7 and not self._hush():
             _, spell, s = min(spells, key=lambda x: x[:2])
             self.action(0x03, mob, spell)
             self.last_cast, self.casting_until, self.path = now, now + s["cast"] + 1, []
@@ -320,6 +338,12 @@ class Roles:
 
     def _hold(self, now, mob):
         """Should it still leave this monster alone? Until the puller has brought it, and then a moment for the tank."""
+        if self.camp and self.camp["zone"] == self.nav_zone and distance(mob.pos, self.camp["pos"]) > CAMP + CAMP_LEASH:
+            # They stay at the camp until it is brought there, unless whoever brings it is in trouble or it is after someone else
+            person = next((m for m in self.me.party_others if m.name == self.claims.get("puller") and m.name not in self.c["ai_names"]), None)
+            victim = self.foe_on.get(mob.id)
+            if victim != self.me.id and person and victim in (None, person.id) and person.hpp >= HELP_AT_CAMP:
+                return True
         p = self._puller()
         pull = p.pull if p and p is not self else None
         if not pull or pull["id"] != mob.id or p.me.hpp < 35:
@@ -361,6 +385,12 @@ class Roles:
         if resting:
             return self._told_to_rest(now, channel, sender, text, resting)
         order = order_of(text, [n for n in self.c["ai_names"] if n in [m.name for m in self.me.party.values()]])
+        said = self._hears_camp(now, sender, text, order)
+        if said:
+            if self._speaks_first(text):
+                self.talking_to[sender] = now
+                self._tell(now, sender, *said, channel)
+            return True
         if not order:
             return False
         if order == "stop":
@@ -373,6 +403,8 @@ class Roles:
         elif order[0] == "pull":
             self.wanted, self.rest_until = order[1], 0.0
             self._stay_with_person(now, ("rest", "hunt", "stay"))       # here, not somewhere else
+            if self.task and self.task["kind"] in ("stay", "rest"):
+                self._new_task(None)
             self.no_pull, self.ready_until, self.next_pull, self.asked_to_pull = False, now + 30, 0.0, True
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
@@ -387,6 +419,64 @@ class Roles:
         if self._speaks_first(text):
             self.talking_to[sender] = now
             self._tell(now, sender, *words, channel)
+        return True
+
+    def _hears_camp(self, now, sender, text, order):
+        """"Camp here", with or without who pulls. Returns the answer and the words that must be in it, or None if it is about something else."""
+        person = next((m.id for m in self.me.party_others if m.name == sender), None)
+        at = self.me.entities[person].pos if person in self.me.entities else self._camp_spot()
+        if self.camp and CAMP_OVER.search(text):
+            self._break_camp(f"{sender} said so")
+            return "OK, camp is over, we're with you.", ("camp",)
+        if self.camp and self.camp["zone"] == self.nav_zone and (TO_CAMP.search(text) or COME.search(text) and not WITH_ME.search(text) and distance(at, self.camp["pos"]) < 25):
+            if self.pull and self.pull["stage"] == "go":
+                self._pull_over(now, f"{sender} wants everyone at the camp")
+            self.path = []
+            return "OK, back to camp.", ("camp",)
+        first = re.split(r"[,.;!]| and | then |(?=\bi'?ll\b)", text, maxsplit=1, flags=re.I)[0]
+        if "?" in text and not re.search(r"\b(can|could|shall|should) we\b", text, re.I) or not (CAMP_HERE.search(text) or CAMP_HERE.search(first)):
+            return None
+        self._stay_with_person(now, ("rest", "hunt", "stay"))
+        self._new_task(None)
+        self.camp = {"zone": self.nav_zone, "pos": tuple(at), "by": sender}
+        self.rest_until, self.following = 0.0, None
+        if self.pull and self.pull["stage"] == "go":
+            self._pull_over(now, f"{sender} wants to camp")
+        if isinstance(order, tuple) and order[0] in ("take", "give") and order[1] == "puller":
+            who = sender if order[0] == "take" else order[2]
+            self.claims = {r: n for r, n in self.claims.items() if n != who} | {"puller": who}
+        who = self.claims.get("puller")
+        self.no_pull = who not in self.c["ai_names"]     # nobody runs out until a person says who pulls
+        log.info("%s makes camp at %.0f, %.0f; puller: %s", sender, at[0], at[2], who or "nobody yet")
+        if not who:
+            return "OK, we camp here and stay around this spot. Nobody pulls until you say who does.", ("camp", "pull")
+        return f"OK, we camp here. {'You pull' if who == sender else f'{who} pulls'}, the rest stay at the camp.", ("camp", "pull")
+
+    def _break_camp(self, why):
+        if self.camp:
+            log.info("no camp any more: %s", why)
+            self.camp, self.no_pull = None, False
+
+    def _at_camp(self, now, dt):
+        """Stands around the camp a person chose. True while there is one."""
+        me, camp = self.me, self.camp
+        if not camp:
+            return False
+        if camp["zone"] != self.nav_zone or not any(m.name not in self.c["ai_names"] for m in me.party_others):
+            self._break_camp("they moved on")
+            return False
+        if self.bound:
+            return True
+        if not self.path and apart(me.pos, camp["pos"]) > CAMP_LEASH and now >= self.no_way_until:
+            turn = me.id * 2.4          # each has its own place, not all on one spot
+            spot = (camp["pos"][0] + 3 * math.cos(turn), camp["pos"][1], camp["pos"][2] + 3 * math.sin(turn))
+            route = self.nav.walk(me.pos, spot)
+            if route and apart(route[-1], camp["pos"]) < CAMP_LEASH:
+                self.path = route[1:]
+            elif not self._go(camp["pos"]):
+                self.no_way_until = now + 10
+        if self.path:
+            self._walk(dt)
         return True
 
     def _stay_with_person(self, now, kinds=("rest",)):
@@ -434,5 +524,5 @@ class Roles:
 
     def _forget_roles(self):
         """What a person arranged is over when they are gone."""
-        if (self.claims or self.no_pull) and not any(m.name not in self.c["ai_names"] for m in self.me.party_others):
-            self.claims, self.no_pull = {}, False
+        if (self.claims or self.no_pull or self.camp) and not any(m.name not in self.c["ai_names"] for m in self.me.party_others):
+            self.claims, self.no_pull, self.camp = {}, False, None

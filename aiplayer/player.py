@@ -28,7 +28,8 @@ from .company import BRING, Company
 from .danger import BREATHER, Danger
 from .goals import Goals, activity_order
 from .drops import Dropping
-from .roles import Roles
+from .orders import Orders
+from .roles import COME, Roles
 from .shopping import Shopping
 from .state import State
 from .seller import Seller, stock
@@ -39,6 +40,7 @@ from .town import Town
 from .guests import Guests, calls_for
 from .healer import REACH, RECAST, Healer, party_cure
 from .hunting import Hunting
+from .watch import Watch
 
 log = logging.getLogger("player")
 
@@ -72,7 +74,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Fireworks, Boss, Relay, Banter):
+class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Fireworks, Boss, Relay, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
@@ -109,6 +111,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.target = None
         self.fight_started = self.last_hit = self.last_attack = 0.0
         self.checked, self.skip, self.hands_off, self.foes = {}, {}, {}, {}
+        self.passed, self.warned_of, self.next_clear = {}, {}, 0.0
         self.foe_on, self.pull, self.person_at = {}, None, (None, 0.0)
         self.ready_at = self.leaving_at = self.busy_until = 0.0
         self.resting = False
@@ -360,6 +363,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         yelled = channel == YELL
         if yelled:
             channel = SHOUT             # it is heard in other zones too, that is all
+        if channel == PARTY and sender.endswith("[WEB]"):
+            sender = sender[:-5]        # an admin writing from the website: no character can have such a name
         if channel not in (SAY, SHOUT, TELL, PARTY) or not sender or not text or sender == self.name:
             return
         if sender in self.c["ai_names"]:
@@ -372,13 +377,13 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self._write_down(sender, channel, text, self.name if channel == TELL else None)
         if channel == PARTY and (self._hears_bind(now, sender, text) or self._boss_answers(now, sender, text)):
             return
-        if channel in (SAY, PARTY) and (self._hears_danger(now, channel, sender, text) or self._hears_roles(now, channel, sender, text)):
+        if channel in (SAY, PARTY) and (self._hears_danger(now, channel, sender, text) or self._hears_roles(now, channel, sender, text) or self._hears_word(now, channel, sender, text)):
             return
         named = mentions(text, self.name)
         recent = now - self.talking_to.get(sender, -999) < 90
         if channel == TELL or named or (channel == SAY and recent) or (channel == PARTY and (len(self.me.party) <= 2 or recent)):
             self._understand(now, TELL if channel == SHOUT else channel, sender, text)
-        elif channel == PARTY and self._with(sender) and not any(mentions(text, n) for n in self.c["ai_names"]):
+        elif channel == PARTY and (self._with(sender) or self._is_owner(sender)) and not any(mentions(text, n) for n in self.c["ai_names"]):
             # Said to the whole party: does what it says, but leaves small talk to the others
             self.overheard = (sender, text)
             self._understand(now, channel, sender, text)
@@ -453,6 +458,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             wants = "join"
         if wants == "others" and not really_others(text):
             wants = "level" if re.search(r"\bback to\b", text, re.I) else "talk"
+        if wants in ("stay", "talk", "leave", "level", "rest") and COME.search(text) and "?" not in text and (self._guest(sender) or self._with(sender)):
+            wants = "follow"            # "come back" is not "wait"
         activity = activity_order(text)
         if activity and (self.team or self.helping) and wants != "join" and not WHAT_IF.search(text):
             wants = activity
@@ -469,7 +476,10 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             if wants == "join" and self.helping["joined"]:
                 wants = "follow"
             if wants not in ("talk", "join"):
-                return self._tell(now, sender, *self._do_as_told(now, wants, zone, sender), channel)
+                words = self._do_as_told(now, wants, zone, sender)
+                if channel == PARTY and not self._speaks_first(text):
+                    return              # all of them do it, one says so
+                return self._tell(now, sender, *words, channel)
         if self._guest(sender) and wants not in ("talk", "others"):
             return self._tell(now, sender, *self._guest_says(now, wants, zone, sender), channel)
         if overheard:
@@ -767,7 +777,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self._tidy(now)
         if not self._equip():
             return
-        if self._cast(now):
+        if self._cast(now) or self._keep_clear(now):
             return
         # Someone in the party is fighting: help them
         alone = self._alone()
@@ -790,7 +800,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             return
         if self._change_jobs(now) or self._shop(now) or self._do_step(now):
             return
-        if self._attend(dt):
+        if self._at_camp(now, dt) or self._attend(dt):
             return
         if self.team and self.leader is self and (self._gather(now) or (self.crew.trip and self.crew.trip.stop_since and self._lead_trip(now) and not self.path)):
             return
@@ -1083,6 +1093,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         me, book = self.me, self.shops["spells"]
         if now < self.casting_until or self._last_resort(now):
             return True
+        if self._hush():
+            return False
         ready = {k: s for k, s in book.items() if k in me.spells and me.mp >= s["mp"] and s["jobs"].get(me.job, 99) <= me.level}
         heals = [k for k, s in ready.items() if s["kind"] == "heal"]
         spell = target = None
@@ -1309,6 +1321,11 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             if self.benched:
                 hardest = EVEN_MATCH - 2        # nobody there to heal it: easy prey only
             easiest = TOO_WEAK if farming or doing in ("nm", "mission") else TOO_WEAK + 1  # easy prey still pays
+            other = self._guarded(mob)
+            if other:
+                log.info("leaves a %s alone: a %s is too close to it", self._monster(key), self._monster(other.id))
+                self.skip[key] = now + 30
+                continue
             if easiest <= rating <= hardest and level <= top and self.nav.there_and_back(me.pos, mob.pos):
                 return mob
             self.skip[key] = now + (120 if rating > hardest or level > top else 600)
@@ -1483,6 +1500,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
     def _walk(self, dt, stop=0.0):
         if self.bound:
             self.path = []
+            return
+        if self._looks_ahead():
             return
         me, left = self.me, self.me.speed * dt
         while self.path and left > 0:

@@ -24,7 +24,7 @@ def party(*jobs, level=20):
         p.name, p.me, p.net, p.c = f"[AI]P{n}", None, NS(entered=True, closed=False), {"ai_names": {f"[AI]P{i}" for i in range(1, 7)}, "goal_level": 25}
         p.memory, p.memory_file, p.said, p.sent, p.lines = {}, None, [], [], []
         p.shops = {"spells": BOOK, "scrolls": {}, "sold": {}, "gear": {}, "names": {}}
-        p.world, p.nav_zone = NS(monsters=lambda z: {MOB: "Crab", MOB + 1: "Crab"}, notorious=lambda z: {}, spawn_levels=lambda z: {}), "west_ronfaure"
+        p.world, p.nav_zone = NS(hunters=lambda z: {}, monsters=lambda z: {MOB: "Crab", MOB + 1: "Crab"}, notorious=lambda z: {}, spawn_levels=lambda z: {}), "west_ronfaure"
         p.nav = NS(walk=lambda a, b: [a, b], height=lambda at: at[1])
         p.counts, p.falls, p.moving, p.journal = dict(deaths=0), 0, 0, []
         p._reset()
@@ -217,7 +217,7 @@ class Jobs(Teams):
             if healer._cast(T + 10 + i * 10):
                 got.append(did(healer)[1:])
         self.assertEqual(got, [(1, 43), (3, 43), (2, 43)])
-        healer.buffed, healer.world = {}, NS(monsters=lambda z: {})
+        healer.buffed, healer.world = {}, NS(hunters=lambda z: {}, monsters=lambda z: {})
         self.assertFalse(healer._cast(T + 90))
 
     def test_bio_does_not_undo_dia(self):

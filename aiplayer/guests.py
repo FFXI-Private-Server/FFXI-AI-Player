@@ -483,6 +483,9 @@ class Guests:
         crew, leader, g = self.crew, self.leader, self._guest(sender)
         if wants == "leave":
             return "I'm staying with my group. If you've had enough of us, just leave the party, no hard feelings!", None
+        if wants != "stay":
+            for p in crew.players:
+                p._break_camp(f"{sender} said {wants}")
         if wants in ("follow", "join", "stay"):
             kind = "stay" if wants == "stay" else "follow"
             crew.order = {"kind": kind, "zone": None, "who": g["id"], "until": now + ORDER_LASTS}

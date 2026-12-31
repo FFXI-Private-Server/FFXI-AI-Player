@@ -23,6 +23,7 @@ def healer(health=100, away=8, zone=100):
     p._way_after = lambda spot: [p.me.pos, spot]
     p.patient = {"id": 50, "name": "Bob", "zone": 100, "out": True}
     p.crew = NS(players=[p])
+    p.foes, p.target, p.pull, p.world = {}, None, None, NS(hunters=lambda z: {})
     p.memory, p.used = {}, {"divine seal": 9e9}
     p.moving, p.next_look, p.ailments = 0, 1e9, {}
     return p, them

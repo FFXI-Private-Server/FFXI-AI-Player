@@ -93,6 +93,35 @@ class World:
                     spawns[key] = spawn["level"][0]
         return {int(k): v for k, v in spawns.items()}
 
+    @functools.cached_property
+    def _senses(self):
+        """{species: how it notices people}, each like the family it belongs to unless it says otherwise."""
+        found = {}
+
+        def look(node, senses):
+            for key, value in node.items():
+                if key != "attributes" and isinstance(value, dict):
+                    own = (value.get("attributes") or {}).get("detects") or senses
+                    if "id" in value:
+                        found[key] = tuple(own)
+                    look(value, own)
+        look(yaml.load((self.dir / "data/ecosystems.yaml").read_text(), Loader)["ecosystems"], ())
+        return found
+
+    @functools.lru_cache(maxsize=None)
+    def hunters(self, slug):
+        """{entity id: how it notices people} of the monsters that attack first."""
+        path = self.dir / f"data/zones/{slug}/mobs.yaml"
+        if not path.exists():
+            return {}
+        data, found = yaml.load(path.read_text(), Loader), {}
+        for entity, spawn in (data.get("spawns") or {}).items():
+            template = data["templates"].get(spawn.get("template"), {})
+            own, usual = spawn.get("attributes") or {}, template.get("attributes") or {}
+            if {**(usual.get("behaviors") or {}), **(own.get("behaviors") or {})}.get("aggressive"):
+                found[int(entity)] = tuple(own.get("detects") or usual.get("detects") or self._senses.get(template.get("species"), ()))
+        return found
+
     @functools.lru_cache(maxsize=None)
     def notorious(self, slug):
         """{entity id: details} of the notorious monsters that come up by themselves in one area."""

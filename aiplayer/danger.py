@@ -183,7 +183,7 @@ class Danger:
                                      and distance(e.pos, me.pos) < 20 and self._is_monster(e)]
         if chased:
             f["quiet"] = now
-        if self.nav_zone != f["zone"] or now - f["since"] > LONGEST_RUN or now - f["quiet"] > FORGET:
+        if self.nav_zone != f["zone"] or now - f["since"] > LONGEST_RUN or now - f["quiet"] > FORGET and not f.get("leave"):
             log.info("got away")
             self.flight, self.path, self.breath_until = None, [], now + BREATHER / 2
             return False
@@ -232,5 +232,7 @@ class Danger:
             self.stand_until = 0.0
             if not self.flight:
                 self._start_running(now, self._foes(now))
+            if self.flight and re.search(r"\bzone\b", text, re.I):
+                self.flight["leave"] = True         # not just away: out of here
             return True
         return False

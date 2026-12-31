@@ -1,8 +1,10 @@
 """Turns the server's packets into what the character knows about itself and its surroundings."""
+import functools
 import re
 import struct
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 U16, U32 = "<H", "<I"
 
@@ -15,10 +17,30 @@ def u32(d, at):
     return struct.unpack_from(U32, d, at)[0] if at + 4 <= len(d) else 0
 
 
+@functools.cache
+def phrases():
+    """What the game's auto-translate codes stand for: {(P phrase, I item, K key item; number): words}. Without the list they stay "(phrase)"."""
+    file, found = Path(__file__).parents[1] / "data/phrases.tsv", {}
+    for line in file.read_text().splitlines() if file.exists() else ():
+        kind, *number, words = line.split("\t")
+        found[kind, int(number[0]) << 8 | int(number[1]) if kind == "P" else int(number[0])] = words.strip("\u3010\u3011 ")
+    return found
+
+
+def phrase(code):
+    """One code: kind, language and two bytes of number. Kinds from 7 on are items, from 0x13 key items; a zero byte is written as FF."""
+    kind, _, high, low = code
+    if kind >= 7:
+        zero = (kind - 7) % 4
+        high, low = 0 if zero in (1, 2) else high, 0 if zero in (1, 3) else low
+    words = phrases().get(("P" if kind < 7 else "I" if kind < 0x13 else "K", high << 8 | low))
+    return (words or "(phrase)").encode("shift_jis", "ignore")
+
+
 def text(d, start, end=None):
-    """Chat uses Shift-JIS plus auto-translate codes; keep the readable part."""
+    """Chat uses Shift-JIS plus auto-translate codes."""
     raw = d[start:end].split(b"\0")[0]
-    raw = re.sub(rb"\xfd.{4}\xfd", b"(phrase)", raw, flags=re.S)
+    raw = re.sub(rb"\xfd(.{4})\xfd", lambda m: phrase(m[1]), raw, flags=re.S)
     return "".join(c for c in raw.decode("shift_jis", "ignore") if c.isprintable()).strip()
 
 

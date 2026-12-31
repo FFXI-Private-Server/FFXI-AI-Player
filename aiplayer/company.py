@@ -116,6 +116,8 @@ class Company:
     def _do_as_told(self, now, wants, zone, sender):
         """Starts it. Returns the answer, and the words that must be in it."""
         log.info("%s says: %s %s", sender, wants, zone or "")
+        if wants != "stay":
+            self._break_camp(f"{sender} said {wants}")
         if wants == "hunt":
             slug = self._titles().get(zone)
             if slug == self.nav_zone:

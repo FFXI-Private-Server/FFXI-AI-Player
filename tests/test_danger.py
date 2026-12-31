@@ -50,6 +50,17 @@ class Odds(unittest.TestCase):
         for who, foes in ((SIX, [(10, 100, False)]), (SIX, [(10, 100, False)] * 4), (SIX, [(15, 100, False)]), ([(10, 100)], [(10.5, 100, False)]), ([(10, 40)], [(11, 20, False)])):
             self.assertFalse(too_dangerous(who, foes), foes)
 
+    def test_a_party_fights_what_it_can_beat(self):
+        cory = [(22, 100)] * 6
+        self.assertFalse(too_dangerous(cory, [(27.5, 100, False)]))                 # a Berry Grub: they beat several, and ran from others
+        self.assertFalse(too_dangerous([(22, 60)] * 6, [(27.5, 100, False)]))
+        self.assertFalse(too_dangerous([(22, 70)] * 5, [(27.5, 60, False), (22, 100, False)]))
+        self.assertFalse(too_dangerous([(22, 100)] * 6, [(29, 100, False)]))
+        self.assertTrue(too_dangerous(cory, [(27.5, 100, False)] * 3))              # three at once
+        self.assertTrue(too_dangerous([(22, 15)] * 6, [(27.5, 100, False)]))        # all nearly down
+        self.assertTrue(too_dangerous(cory, [(35, 100, False)]))
+        self.assertTrue(too_dangerous([(22, 100)], [(27.5, 100, False)]))           # alone
+
     def test_run(self):
         for who, foes in ((SIX, [(18, 100, False)]), (SIX, [(10, 100, False)] * 9), ([(10, 100)], [(10, 100, False)] * 2), ([(10, 100)], [(12, 100, False)]), ([(10, 25)] * 6, [(14, 100, False)] * 2),
                           ([(10, 35)], [(9, 80, False)])):       # alone and nearly down, against something a little weaker

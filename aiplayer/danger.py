@@ -15,6 +15,7 @@ FORGET = 10             # seconds after a monster's last move against the party
 HELP_REACH, NEARBY = 35, 60
 PER_LEVEL = 1.45        # how much stronger a monster or player gets with each level
 MARGIN = 1.3            # what one healthy player can take on, in monsters of its own level
+TOGETHER = 0.15         # each further player makes the whole party this much stronger: one tanks, one heals. Each further monster does the same for them
 LONGEST_RUN, BREATHER = 180, 20
 RUN = re.compile(r"^\W*((ok|everyone|everybody|guys|all|please|just|quick|lets|let'?s|we (should|need to|have to|gotta))\W+)*"
                  r"(run|flee|retreat|escape|zone|get out|get away)\b(?!\s+(to|into|around|back)\b)", re.I)
@@ -35,15 +36,16 @@ def told(text):
 
 
 def too_dangerous(party, foes):
-    """`party` is [(level, health)], `foes` is [(level, health, notorious)], health in percent."""
+    """`party` is [(level, health)], `foes` is [(level, health, notorious)], health in percent. What attacks them they fight,
+    unless they can't reasonably win: six healthy players take on one monster up to seven levels above them."""
     party = [(level, health) for level, health in party if health > 0]
     if not party or not foes:
         return False
     base = max(level for level, _ in party)
     # Someone who is nearly down still counts for the others, but alone there is nobody to finish the fight
     least = 0.4 if len(party) > 1 else 0.0
-    ours = MARGIN * sum(PER_LEVEL ** (level - base) * (least + (1 - least) * health / 100) for level, health in party)
-    theirs = sum(PER_LEVEL ** (level - base) * max(health, 20) / 100 * (2 if notorious else 1) for level, health, notorious in foes)
+    ours = MARGIN * (1 + TOGETHER * (len(party) - 1)) * sum(PER_LEVEL ** (level - base) * (least + (1 - least) * health / 100) for level, health in party)
+    theirs = (1 + TOGETHER * (len(foes) - 1)) * sum(PER_LEVEL ** (level - base) * max(health, 20) / 100 * (2 if notorious else 1) for level, health, notorious in foes)
     return theirs > ours
 
 

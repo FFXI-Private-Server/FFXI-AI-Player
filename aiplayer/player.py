@@ -21,6 +21,7 @@ from .nav import apart, distance
 from .net import TRADE_CANCEL, Connection, Lobby
 from .peers import Peers
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
+from .boss import Boss
 from .company import BRING, Company
 from .danger import BREATHER, Danger
 from .goals import Goals, activity_order
@@ -30,6 +31,7 @@ from .shopping import Shopping
 from .state import State
 from .seller import Seller, stock
 from .teleports import Teleports
+from .raising import Raising
 from .training import LASTS, Training
 from .town import Town
 from .guests import Guests, calls_for
@@ -67,7 +69,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Boss, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
@@ -303,7 +305,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self._fight_over()
         elif number == BEATEN_BY and target == me.id:
             self._remember(f"was knocked out by a {self._monster(actor)}")
-            self._react(now, f"You were just knocked out by a {self._monster(actor)} and will come back from the home point.")
+            self._react(now, f"You were just knocked out by a {self._monster(actor)}.")
         elif number in TOO_FAR and self.target and target == self.target.id and me.status != ENGAGED and now - self.fight_started < 20:
             pass                        # it is still walking up to it
         elif number in CANT_FIGHT and self.target and target == self.target.id and me.status != ENGAGED:
@@ -363,6 +365,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.talk.append((now, sender, channel, text, self.name))
         log.info("%s (%s): %s", sender, {0: "say", 1: "shout", 3: "tell", 4: "party"}[channel], text)
         self._write_down(sender, channel, text, self.name if channel == TELL else None)
+        if channel == PARTY and (self._hears_bind(now, sender, text) or self._boss_answers(now, sender, text)):
+            return
         if channel in (SAY, PARTY) and (self._hears_danger(now, channel, sender, text) or self._hears_roles(now, channel, sender, text)):
             return
         named = mentions(text, self.name)
@@ -730,6 +734,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if me.dead:
             return self._dead(now)
         self.dead_since = None
+        self._is_up(now)
         if self.sells:
             return self._keep_shop(now, dt)
         if self.heals:
@@ -754,6 +759,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         helped = None if alone or changing else self._party_target()
         if helped:
             return self._engage(now, helped, "helping the party")
+        if not self.leaving_since and self._raise_fallen(now, dt):
+            return
         if self.leaving_since or self._rest(now) or now < self.breath_until:
             return
         if not alone:
@@ -839,7 +846,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.target, self.path, self.resting, self.flight = None, [], False, None
             log.info("knocked out")
             self._fell()
-        elif now - self.dead_since > self.c.get("wait_for_raise", 30):
+        elif not self._get_up(now) and now - self.dead_since > self._patience():
             self.action(0x0B, self.me)
             self.dead_since = now + 20
             log.info("returning to the home point")

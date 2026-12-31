@@ -51,7 +51,7 @@ class NewOrders(unittest.TestCase):
         p.plan, p.dead_since, p.nav, went = "hunt", None, None, []
         yes, no = (lambda *a, **k: True), (lambda *a, **k: False)
         for name in ("_watch_people", "_in_danger", "_tidy", "_cast", "_alone", "_party_target", "_rest", "_raise_need", "_pool", "_forget_roles", "_pull_for_person",
-                     "_see_seller", "_change_jobs", "_shop", "_do_step", "_gather", "_look_at_map", "_waits_for_escort", "_lead_trip", "_escort", "_wait_for_person", "_wander"):
+                     "_see_seller", "_raise_fallen", "_change_jobs", "_shop", "_do_step", "_gather", "_look_at_map", "_waits_for_escort", "_lead_trip", "_escort", "_wait_for_person", "_wander"):
             setattr(p, name, no)
         p.asked_to_vote, p._equip, p.crew.leader = None, yes, p
         p._travel = lambda slug, goal=None: went.append(slug)

@@ -244,6 +244,10 @@ class State:
             m = self.party.setdefault(key, Member(key))
             m.index, m.leader, m.zone = index or m.index, leader, zone or m.zone
 
+    def _x0f9(self, d):
+        if u32(d, 4) == self.id and u16(d, 0x0A) == 1:      # 0: only the home point, 2: tractor
+            self.note("raise")
+
     def _x0dc(self, d):
         self.note("invite", id=u32(d, 4), party_kind=d[0x0B], name=text(d, 0x0C, 0x1C))
 

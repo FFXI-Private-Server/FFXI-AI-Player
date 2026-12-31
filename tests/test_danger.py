@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace as NS
 
+from aiplayer.boss import Boss
 from aiplayer.danger import ENGAGED, Danger, told, too_dangerous
 from aiplayer.state import Entity, Member
 
@@ -8,7 +9,7 @@ SIX = [(10, 100)] * 6
 LINE = ("abcd", (100.0, 0.0, 0.0), "Safe_Place")
 
 
-class P(Danger):
+class P(Danger, Boss):
     def __init__(self, id, name):
         self.name, self.sent, self.said, self.acted = name, [], [], []
         self.me = NS(id=id, index=id, level=10, hpp=100, dead=False, status=0, pos=(0.0, 0.0, 0.0), entities={}, party={}, party_others=[])
@@ -22,6 +23,8 @@ class P(Danger):
     def _hold(self, now, mob): return False
     def _monster(self, id): return self.world.monsters("here")[id]
     def _say_to_party(self, now, words, *a, **k): self.said.append(words)
+    def _tell(self, now, who, words, *a): self.said.append(words)
+    def _speaks_first(self, text): return self.me.id == 1
     def _engage(self, now, mob, why): self.target = mob
     def _go(self, spot): self.path = [spot]; return True
     def _walk(self, dt): self.me.pos = tuple(a + (b - a) * 0.5 for a, b in zip(self.me.pos, self.path[0]))
@@ -108,6 +111,48 @@ class Attacked(unittest.TestCase):
         self.assertTrue(a._hears_danger(102, 4, "Kbtaru", "run!"))
         self.assertTrue(a._in_danger(102.5, 0.4) and b.flight)
         self.assertIsNone(a.target)
+
+    def test_the_boss_is_asked_before_running(self):
+        a, b = party()
+        for p in (a, b):
+            p.me.party[50].leader, p.me.entities[50].pos = True, (3.0, 0.0, 0.0)
+            p._attacked(100, 902, 1)
+        for i in range(8):
+            for p in (a, b):
+                p.foes[902] = 100 + i * 2
+                self.assertFalse(p._in_danger(100 + i * 2, 0.4))    # fights on
+        self.assertEqual((len(a.said), b.said, a.flight), (1, [], None))
+        self.assertIn("Kbtaru", a.said[0])
+        self.assertFalse(a._boss_answers(116, "Hilda", "yes"))
+        self.assertFalse(a._boss_answers(116, "Kbtaru", "nice grub"))
+        self.assertTrue(a._boss_answers(116, "Kbtaru", "no"))
+        self.assertGreater(b.stand_until, 116)
+        a.asked_boss = {}
+        for p in (a, b):
+            p.stand_until = p.next_look = 0
+            p.foes[902] = 130
+        a._in_danger(130, 0.4)
+        self.assertFalse(a._hears_danger(131, 4, "Hilda", "run!"))
+        self.assertTrue(a._boss_answers(131, "Kbtaru", "yeah"))
+        self.assertTrue(a.flight and b.flight)
+
+    def test_a_boss_who_is_down_is_not_asked(self):
+        a, _ = party()
+        a.me.party[50].leader, a.me.party[50].hpp = True, 0
+        a._attacked(100, 902, 1)
+        a._in_danger(100, 0.4)
+        self.assertTrue(a.flight)
+
+    def test_bind_without_the_exclamation_mark(self):
+        a, b = party()
+        a.me.job, b.me.job, a.pull = 3, 1, None
+        for p in (a, b):
+            self.assertTrue(p._hears_bind(1, "Kbtaru", "ai bind"))
+            self.assertFalse(p._hears_bind(1, "Kbtaru", "don't bind the ai"))
+            self.assertFalse(p._hears_bind(1, "Hilda", "ai bind"))
+        self.assertEqual((a.bound, b.bound, len(a.said), len(b.said)), (50, None, 1, 0))
+        a._hears_bind(2, "Kbtaru", "!ai unbind")
+        self.assertIsNone(a.bound)
 
     def test_words_mean_nothing_special_in_peace(self):
         a, _ = party()

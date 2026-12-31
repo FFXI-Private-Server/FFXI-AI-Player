@@ -63,6 +63,9 @@ def answer_invite(kind, name, ai_names, crew_names, in_party, helping, near, ope
     return near or helping == name, "too far"
 
 
+FAR_TIME = 300          # seconds until it leaves someone who is far away and doesn't answer
+
+
 class Crew:
     """The AI players as a group, and everything they have agreed on."""
 
@@ -182,7 +185,7 @@ class Partying:
 
     # ---- people first ----
 
-    def _help(self, now, name):
+    def _help(self, now, name, allowed=False):
         """Leaves the AI party for a person."""
         if self.helping and self.helping["name"] == name:
             if not self.me.party_others:
@@ -193,6 +196,11 @@ class Partying:
         if not self._is_near(name):
             here = self._where()
             return self._tell(now, name, f"You're too far away for me to join you. I'm in {here}: come closer and ask again.", (here, "far"))
+        boss = self._boss()
+        if boss and boss.name != name and not allowed and not self._is_owner(name):
+            self._tell(now, name, f"I'm in a party with {boss.name}, who decides. I'll ask.", (boss.name,))
+            return self._ask_boss(now, f"joining {name}", 300, f"{name} wants you to come and play with them. Is it OK if you leave the party?", (name,), f"{name} wants me to join them. ok if i go?",
+                                  lambda now: self._help(now, name, allowed=True), lambda now: self._tell(now, name, "Sorry, my party needs me right now.", ()))
         if self.me.party_others:
             self._say_to_party(now, f"{name} needs a party, so I'm leaving to help them. Carry on without me, I'll be back.", (name,), urgency=0)
             self.leave_at = now + 6
@@ -230,6 +238,11 @@ class Partying:
                 gone = bool(people) and not self.task and not self.solo and not self._job_due() and all(m.zone and m.zone != me.zone and self._too_far(m.zone) for m in people)
                 self.far_since = (self.far_since or now) if gone else None
                 if gone and now - self.far_since > 60:
+                    def stay(now):
+                        self.far_since = now + 1800
+                    self._ask_boss(now, "going back", 600, "they are too many zones away for you to follow. Should you go back to your own group, or wait for them?", (), "you're really far away. should i head back to my group or wait?",
+                                   lambda now: setattr(self, "far_since", now - 9999), stay, answer_time=FAR_TIME)
+                if gone and now - self.far_since > FAR_TIME:
                     self.far_since = None
                     self._say_to_party(now, "You are too many zones away for me now, so I'm leaving the party and going back to my group. It was fun!", (), urgency=0)
                     self.leave_at = now + 6

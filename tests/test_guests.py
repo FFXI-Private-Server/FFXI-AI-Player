@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from aiplayer.boss import Boss
 from aiplayer.company import BRING
 from aiplayer.player import JOIN_US
 from aiplayer.guests import Guests, Seekers, makes_room, said_yes, sync_target, calls_for
@@ -144,7 +145,7 @@ class Flags(unittest.TestCase):
         self.assertIn("Bob", self.seekers.look(100, []))
 
 
-class P(Partying, Guests):
+class P(Partying, Guests, Boss):
     def __init__(self, id, name, job, seekers, whereabouts):
         self.name, self.sent, self.said, self.told_by = name, [], [], None
         self.brain = self.answers = None
@@ -262,6 +263,22 @@ class Joining(unittest.TestCase):
         for p in out:
             p.me.party, p.me.party_others = {}, []
         return out
+
+    def test_asks_the_boss_before_leaving_for_somebody_else(self):
+        self.with_bob()
+        self.party([1, 3, 4, 5, 6, 50], leads=50)
+        one = self.players[2]
+        one._is_owner, one._is_near = lambda name: False, lambda name: True
+        one._help(self.now + 50, "Eve")
+        self.assertFalse(one.helping or one.leave_at)
+        self.assertIn("Eve", one.said[-1][1])
+        self.assertTrue(one._boss_answers(self.now + 55, "Bob", "no"))
+        self.assertFalse(one.helping)
+        self.assertEqual(one.said[-1][0], "Eve")
+        one._help(self.now + 400, "Eve")
+        one.brain = NS(tell=lambda *a, **k: None)
+        self.assertTrue(one._boss_answers(self.now + 405, "Bob", "sure"))
+        self.assertEqual(one.helping["name"], "Eve")
 
     def test_a_person_may_kick_and_invite_whom_they_like(self):
         gone, = self.kicked(5)

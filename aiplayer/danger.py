@@ -118,14 +118,30 @@ class Danger:
             return False
         if now > self.next_look:
             self.next_look = now + 1
-            if now > self.stand_until and not self._people_fighting() and self._losing(foes) and self._start_running(now, foes):
-                return self._run(now, dt)
+            if now > self.stand_until and not self._people_fighting() and self._losing(foes):
+                if self._boss_here():
+                    self._ask_to_run(now, foes)         # and fights on until they say so
+                elif self._start_running(now, foes):
+                    return self._run(now, dt)
         fresh = self.target and self.target.id not in self.foes and self.target.hpp == 100 and self.me.status != ENGAGED
         if not self.target or fresh:
             near = [f for f in foes if distance(f.pos, self.me.pos) < HELP_REACH and self.hands_off.get(f.id, 0) < now]
             if near:
                 self._engage(now, min(near, key=lambda f: distance(f.pos, self.me.pos)), "it attacked us")
         return False
+
+    def _ask_to_run(self, now, foes):
+        names = " and the ".join(sorted({self._monster(f.id) for f in foes}))
+
+        def run(now):
+            self.stand_until = 0.0
+            if not self.flight:
+                self._start_running(now, self._foes(now))
+
+        def stand(now):
+            for p in self._fellows():
+                p.stand_until = now + 120
+        self._ask_boss(now, "running", 90, f"the {names} may be too strong for you all. Should you run, or keep fighting?", (), f"that {names} is tough. run or keep fighting?", run, stand)
 
     def _way_to_run(self, foes):
         """The nearest exit, rather not past the monsters."""
@@ -199,6 +215,9 @@ class Danger:
         """A person in the party says to run or to fight while monsters are on them. True if that is all there is to do."""
         if not self.nav_zone or sender not in [m.name for m in self.me.party_others] or not (self.flight or self._foes(now)):
             return False
+        boss = self._boss()
+        if boss and boss.name != sender:
+            return False                # the leader decides
         order = told(text)
         if order == "fight":
             log.info("%s says to fight", sender)

@@ -85,7 +85,7 @@ class Healer:
         if self.fetch or not them or distance(them.pos, me.pos) > LOST:
             return self._go_to_patient(now)
         away = distance(them.pos, me.pos)
-        if self._cure(now, them, away):
+        if self._raise_patient(now, them, away) or self._cure(now, them, away):
             return
         if now >= self.next_look and away < REACH:
             self.next_look = now + LOOK_EVERY

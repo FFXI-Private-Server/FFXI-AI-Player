@@ -135,6 +135,8 @@ class Jobs:
         me = self.me
         if not me or not me.job or not me.jobs or time.monotonic() < self.job_later or (self.helping and not self.helping["joined"]):
             return False
+        if self.team and self.crew.company and not self.told_job or self.helping and self.helping["joined"] and not self.helping.get("job"):
+            return False                # with a person it only goes to change when they say so
         support = self._planned_support()
         return self._planned_job() != me.job or bool(support and support != me.support)
 

@@ -118,3 +118,6 @@ They never do so while a person of their party is in the same zone.
 monster, no damage before the tank has it, standing still when chased. After fights they look back: whoever repeats a mistake is teased about it
 by a teammate, and the habit behind it (when to cure, how long to wait, when to use Provoke, how lonely a monster has to be) changes a little and is
 kept per job in `data/NAME.memory`. The log shows `noticed:` and `learned:`. People are never judged.
+
+A person who leads a party is its boss (`aiplayer/boss.py`): the AI players ask in the party chat before they run away, leave for someone else or go back to their group.
+Healers raise the party's fallen after the fight, people first, and knocked out players wait for a Raise when somebody can cast it (`aiplayer/raising.py`).

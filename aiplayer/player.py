@@ -929,6 +929,26 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.stand_until = now + 120        # a person wants this fight
         log.info("fighting a %s (%s)", self._monster(entity.id), why)
 
+    def _rest_behind(self, now, away):
+        """A healer short of magic rests while the others fight. True while it does; _cast gets it up for someone in danger."""
+        me = self.me
+        told, sitting = now < self.rest_until, me.status == HEALING
+        if me.job != 3 and self._role() != "healer" or now - self.last_hit < 6 or self._after_me():
+            return False
+        if me.mpp >= (90 if told else 60 if sitting else 30):
+            return False
+        if away < 10 and not sitting and (self.backing or now >= self.next_back):
+            return False                            # first out of the reach of what hits everyone around the monster
+        self.path, self.backing, self.resting = [], (), True        # it goes on after the fight
+        if not sitting and now - self.last_attack > 3:
+            self.last_attack = now
+            if me.status == ENGAGED:
+                self.action(0x04, me)
+            else:
+                self.send(0x0E8, struct.pack("<I", 1))
+                log.info("resting behind the fight at %d%% magic", me.mpp)
+        return True
+
     def _fight_over(self):
         if self.target:
             self.skip[self.target.id] = time.monotonic() + 15
@@ -963,13 +983,15 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         away = apart(me.pos, mob.pos)
         if away > 40:
             return self._fight_over()
+        # Mages stand back once their spells are worth more than their staff
+        back = (me.job in (3, 4) and me.level >= 8 or self._role() == "healer" and me.job in (3, 5) and me.level >= 5) and self._someone_in_front(mob)
+        if back and self._rest_behind(now, away):
+            return
         if me.status == HEALING:
             if now - self.last_attack > 2:
                 self.send(0x0E8, struct.pack("<I", 2))
                 self.last_attack = now
             return
-        # Mages stand back once their spells are worth more than their staff
-        back = (me.job in (3, 4) and me.level >= 8 or self._role() == "healer" and me.job in (3, 5) and me.level >= 5) and self._someone_in_front(mob)
         route = self.nav.walk(me.pos, mob.pos) if self.nav and away > 2.2 else []
         if away > 5 and not route:
             self.hands_off[mob.id] = now + 60       # behind a wall or up a cliff: never straight at it

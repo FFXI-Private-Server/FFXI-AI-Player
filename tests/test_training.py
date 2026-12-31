@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from aiplayer.party import Crew
-from aiplayer.player import ENGAGED, Player
+from aiplayer.player import ENGAGED, HEALING, Player
 from aiplayer.state import Entity, Member
 from aiplayer.training import BLM, MNK, RDM, THF, WAR, WHM, facing, is_behind, worst
 
@@ -99,6 +99,34 @@ class Jobs(Teams):
         self.assertEqual(did(thief), (0x09, 2, 44))
         thief.used, thief.foe_on = {}, {MOB: 2}                             # it looks at the thief: no use
         self.assertFalse(thief._sneak(T + 99, thief.target, 1.8))
+
+    def test_a_healer_out_of_magic_rests_while_the_others_fight(self):
+        _, _, healer = party(WAR, MNK, WHM)
+        me = healer.me
+        me.status, me.pos, me.mpp, me.mp, healer.last_hit = 0, (14.0, 0.0, 0.0), 20, 4, 0
+        rests = lambda at: healer._fight(at, .1) or (healer.sent[-1] if healer.sent else None)
+        self.assertEqual(rests(T + 10), (0x0E8, struct.pack("<I", 1)))
+        me.status, me.mpp, me.mp = HEALING, 45, 90
+        healer.sent.clear()
+        self.assertIsNone(rests(T + 20))                            # stays down until it has enough
+        me.party_others[0].hpp = 48
+        self.assertEqual(rests(T + 30), (0x0E8, struct.pack("<I", 2)))     # up for someone in danger
+        me.status = 0
+        healer._fight(T + 32, .1)
+        self.assertEqual(did(healer)[0], 0x03)                      # and heals
+        me.party_others[0].hpp, me.status, me.mpp = 100, HEALING, 65
+        self.assertEqual(rests(T + 50), (0x0E8, struct.pack("<I", 2)))
+        me.status, me.mpp, healer.foe_on, healer.foes = 0, 10, {MOB: me.id}, {MOB: time.monotonic()}
+        healer.sent.clear()
+        healer._fight(T + 60, .1)
+        self.assertNotIn((0x0E8, struct.pack("<I", 1)), healer.sent)       # not while the monster is after it
+
+    def test_a_healer_steps_back_before_it_rests(self):
+        _, _, healer = party(WAR, MNK, WHM)
+        healer.me.status, healer.me.pos, healer.me.mpp, healer.me.mp, healer.last_hit = 0, (3.0, 0.0, 0.0), 20, 4, 0
+        healer._fight(T + 10, .1)
+        self.assertTrue(healer.backing)
+        self.assertNotIn((0x0E8, struct.pack("<I", 1)), healer.sent)
 
     def test_nobody_uses_what_their_level_does_not_have(self):
         for job in range(1, 7):

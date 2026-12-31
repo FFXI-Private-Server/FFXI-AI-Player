@@ -124,6 +124,10 @@ class Jobs(Teams):
         for i in range(10):
             mage._fight(now + i * 0.3, 0.3)
         self.assertEqual(mage.me.pos, (1.5, 0.0, 0.0))          # didn't run
+        mage.claims = {"tank": mage.name}                       # not without a tank either
+        mage._fight(now + 4, 0.3)
+        self.assertEqual(mage.me.pos, (1.5, 0.0, 0.0))
+        mage.claims = {}
         self.assertFalse(mage._may_nuke(now, mage.target))
         self.assertIs(tank._to_provoke(tank.target, 1.5), tank.target)
         tank._change_habit("save provoke", 1)

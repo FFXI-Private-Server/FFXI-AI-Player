@@ -166,13 +166,16 @@ class Training:
         self.path = route[1:]
         return bool(self.path)
 
+    def _after_me(self):
+        """Is a monster after this player?"""
+        return any(self.foe_on.get(f.id) == self.me.id for f in self._foes(time.monotonic()))
+
     def _chased(self):
-        """Is a monster after this player, while there is a tank here to take it back?"""
-        me = self.me
+        """Is one after it, while there is a tank here to take it back?"""
         tank = self._roles()["tank"]
         if tank in (None, self.name) or not any(m.name == tank for m, _ in self._company_here(30)):
             return False
-        return any(self.foe_on.get(f.id) == me.id for f in self._foes(time.monotonic()))
+        return self._after_me()
 
     def _to_provoke(self, mob, away):
         """The monster to use Provoke on now, or None: first one that is after someone else in the party.

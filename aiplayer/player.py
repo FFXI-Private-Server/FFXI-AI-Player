@@ -948,8 +948,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             if me.status == ENGAGED:
                 self.action(0x04, me)
             return self._fight_over()
-        if back and self._chased():
-            self.backing, self.path = (), []        # running would drag it away from the tank: stands still until the tank has it back
+        if back and self._after_me():
+            self.backing, self.path = (), []        # running would make the whole party run after it: stands still until someone takes it
         elif back:
             # Out of the reach of what hits everyone around the monster, but near enough to cast at the ones who fight it
             if self.backing:

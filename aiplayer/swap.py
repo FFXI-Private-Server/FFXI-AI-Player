@@ -346,7 +346,7 @@ def refresh(players=(), report=None):
         log.info("new logic without logging out: %s", ", ".join(changed))
         tell(done=not players, ok=True, text=", ".join(changed))
         while players and time.monotonic() - began < WATCHED:
-            time.sleep(0.5)
+            time.sleep(0.1)
             if sum(t > began for p in players for t in p.mishaps) >= TOO_MANY:
                 replace(before, loaded)
                 log.warning("they stumbled over the new logic, so the old is back")

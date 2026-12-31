@@ -110,3 +110,10 @@ From level 10, players in a town teleport to an outpost, Selbina or Mhaura when 
 They never do so while a person of their party is in the same zone.
 
 `keeper.py restart all` leaves teams with a person in their party alone until that person has left: a restart throws them out, and only the person could invite them again.
+
+## Training
+
+`aiplayer/training.py` holds what a good player of each job does: which ability when, Protect and Regen on the tank, sleep for the second
+monster, no damage before the tank has it, standing still when chased. After fights they look back: whoever repeats a mistake is teased about it
+by a teammate, and the habit behind it (when to cure, how long to wait, when to use Provoke, how lonely a monster has to be) changes a little and is
+kept per job in `data/NAME.memory`. The log shows `noticed:` and `learned:`. People are never judged.

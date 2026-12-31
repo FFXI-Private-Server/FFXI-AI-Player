@@ -23,7 +23,8 @@ SPELLS = {"heal": ["cure", "cure_ii", "cure_iii"],
           "nuke": ["stone", "water", "aero", "fire", "blizzard", "thunder", "stone_ii", "water_ii"],
           "weaken": ["dia", "paralyze", "slow", "blind", "poison", "bio"]}
 JOBS = {"war": 1, "mnk": 2, "whm": 3, "blm": 4, "rdm": 5, "thf": 6}
-MAX_LEVEL = 30
+MAX_LEVEL = 50
+ONLY_RACE = 276                 # item mod: only some races can wear it
 
 
 # People and things in the missions of aiplayer/goals.py. A third value is where to stand, if that isn't in the server's files
@@ -100,6 +101,10 @@ def main():
               "WHERE a.seller = 0 AND a.buyer = 0 AND a.buyer_name = 'Bot-Buys' AND NOT b.flags & 0x1040")
     for item, stack, price in c.fetchall():
         out["auction"].setdefault(item, [0, 0])[1 if stack else 0] = price
+    # Gear the bot sells there, except for the rare pieces that cost a fortune
+    c.execute("SELECT a.itemid, a.sale FROM auction_house a WHERE a.seller = 0 AND a.buyer = 0 AND a.seller_name = 'Bot-Sells' AND a.stack = 0 "
+              "AND NOT EXISTS (SELECT 1 FROM item_mods m WHERE m.itemId = a.itemid AND m.modId = %s AND m.value > 0)", (ONLY_RACE,))
+    out["bids"] = {item: price for item, price in c.fetchall() if item in out["gear"] and price <= max(1500, 300 * out["gear"][item]["level"])}
     c.execute("SELECT itemid, stackSize, name FROM item_basic")
     for item, size, name in c.fetchall():
         if item in out["auction"]:

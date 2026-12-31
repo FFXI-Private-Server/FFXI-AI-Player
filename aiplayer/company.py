@@ -168,8 +168,9 @@ class Company:
         """The shop for the next thing on the list, or any shop to sell to first."""
         trip = self.solo
         left = [i for i in trip.plan[self.name] if i not in self.me.items.values() and self.shops["scrolls"].get(i) not in self.me.spells]
-        keys = [self._best_shop(i) for i in left] or ([] if trip.visited else [s["key"] for s in self.shops["shops"]])
+        keys = [self._best_shop(i) for i in left] or ([] if trip.visited else [s["key"] for s in self.shops["shops"] if s["zone"]])
         trip.stop = next((s for k in keys if k not in trip.visited for s in self.shops["shops"] if s["key"] == k), None)
+        trip.stop = trip.stop and self._place_of(trip.stop)
         trip.stop_since, trip.done = 0.0, set()
         return trip.stop
 

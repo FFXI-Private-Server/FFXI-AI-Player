@@ -11,12 +11,12 @@ import time
 from pathlib import Path
 
 log = logging.getLogger("town")
-SHORT_OF_GIL, NEARLY_FULL = 150, 26
+SHORT_OF_GIL, NEARLY_FULL, BAG = 150, 26, 30
 MOST_LISTED = 7                 # the server's limit
 SIGNET_LASTS = 4 * 3600
-SOLD_AFTER = 10 * 60            # the auction bot buys every five minutes
+SOLD_AFTER = 65 * 60            # the auction bot buys after a random pause of up to an hour
 AUCTION, MAIL = 0x04E, 0x04D
-ASK_FEE, OPEN_AUCTION, LIST = 0x04, 0x0A, 0x0B
+ASK_FEE, OPEN_AUCTION, LIST, BID = 0x04, 0x0A, 0x0B, 0x0E
 MAIL_LOOK, MAIL_CHECK, MAIL_RECEIVE, MAIL_TAKE, MAIL_OPEN, MAIL_CLOSE = 0x01, 0x05, 0x06, 0x0A, 0x0E, 0x0F
 
 
@@ -118,7 +118,8 @@ class Town:
     def _do_chore(self, now, trip):
         """One step of the errand at this stop. Always True: busy."""
         if self.chore is None:
-            self.chore = self._auction_steps() if trip.stop["kind"] == "auction" else self._signet_steps(trip.stop)
+            kind = trip.stop["kind"]
+            self.chore = self._auction_steps() if kind == "auction" else self._bid_steps(trip) if kind == "bids" else self._signet_steps(trip.stop)
         try:
             self.shop_at = now + next(self.chore)
         except StopIteration:
@@ -198,6 +199,39 @@ class Town:
             names = ", ".join(dict.fromkeys(self.shops["all_names"].get(i, "something") for i in listed))
             self._remember(f"put {names} on the auction house")
             self._react(time.monotonic(), f"You just put {names} on the auction house. Say so.", 0.6)
+
+    def _bid_steps(self, trip):
+        """Buys the gear it planned on the auction house, at the price in catalogue.json."""
+        me, names = self.me, self.shops["names"]
+        self.send(AUCTION, auction(OPEN_AUCTION, -1, b""))
+        yield 1.0
+        for item in [i for i in trip.plan.get(self.name, []) if self._best_shop(i) == "bids"]:
+            price = self.shops["bids"][item]
+            if item in me.items.values() or self.refused.get(("buy", item), 0) > time.monotonic():
+                continue
+            if len(me.items) >= BAG:
+                log.info("no room in the bag for a %s", names.get(item))
+                break
+            while price > me.gil and trip is self.crew.trip and time.monotonic() - trip.stop_since < 90:
+                trip.short[self.name] = price - me.gil      # waiting for the others to chip in
+                yield 1.0
+            trip.short.pop(self.name, None)
+            if price > me.gil:
+                continue
+            self.send(AUCTION, auction(BID, 0, struct.pack("<IHHI", price, item, 0, 1)))
+            for _ in range(5):
+                yield 1.0
+                if item in me.items.values():
+                    log.info("bought a %s on the auction house for %d gil", names.get(item), price)
+                    self._remember(f"bought a {names.get(item)} on the auction house for {price} gil")
+                    self.counts["bought"] += 1
+                    if trip is self.crew.trip:
+                        self._react(time.monotonic(), f"You just bought the {names.get(item)} you wanted on the auction house. Be glad, and thank the others if they chipped in.", 0.7)
+                    break
+            else:
+                self.refused["buy", item] = time.monotonic() + 1800
+                log.info("the auction house had no %s for %d gil", names.get(item), price)
+        trip.short.pop(self.name, None)
 
     def _borrow(self, gil):
         """Asks the teammate with the most gil for the auction house fee. True if someone is going to hand it over."""

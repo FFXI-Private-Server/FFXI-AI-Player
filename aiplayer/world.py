@@ -254,6 +254,14 @@ class World:
         goal = ways(b)
         return not goal or bool(goal & ways(a))
 
+    def entrance(self, slug, spot, there, goal=None, but=()):
+        """Where players come in from another zone: the one from which the way to `there` is open and shortest, else the nearest. Not one it is already at."""
+        def order(at):
+            way = self.way(slug, there, at, goal)
+            return (way is None, len(way or ()), distance(at, spot))
+        doors = {at for (zone, tag), at in self.arrivals.items() if any(l[0] == tag and l[2] == slug for l in self.exits.get(zone, ()))}
+        return min((at for at in doors if at not in but and distance(at, spot) > 10), key=order, default=None)
+
     def next_exit(self, here, there, spot, goal=None):
         """The first zone line on the shortest way from a spot in one zone to another zone."""
         way = self.way(here, there, spot, goal)

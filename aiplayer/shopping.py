@@ -64,6 +64,7 @@ class Shopping:
     """The part of Player that looks after its gear, spells and gil."""
 
     asked_for = None
+    refused = {}                        # what didn't work -> until when
     give_order = None                   # gil the server owner told it to hand over
     next_gift = 0.0                     # after a failed trade, not again right away
     gift = None                         # a trade in progress: [other player, gil, step, since]
@@ -104,7 +105,7 @@ class Shopping:
 
     def _wants(self):
         """[(how much it matters, item, "scroll" or "gear")] for everything the shops sell."""
-        me, found = self.me, []
+        me, found, now = self.me, [], time.monotonic()
         have = set(list(me.items.values()))
         # Spells it knows, or has a scroll for: the one a new mage starts with is a different item from the one in shops
         spells = me.spells | {self.shops["scrolls"][i] for i in have if i in self.shops["scrolls"]}
@@ -112,7 +113,7 @@ class Shopping:
         mine = [(i, i) for i in have]
         best = self._outfit(mine)
         for item in self.shops["sold"]:
-            if item in have:
+            if item in have or self.refused.get(("buy", item), 0) > now:
                 continue
             spell = self.shops["scrolls"].get(item)
             if spell:
@@ -124,7 +125,8 @@ class Shopping:
             g = self._usable(item)
             gain = total(self._outfit([*mine, (item, item)])) - total(best) if g else 0
             if gain > 0:
-                found.append((7 * gain / max(best.get(0, (1,))[0], 1) if g["slot"] == 0 else min(gain, 6), item, "gear"))
+                # Of two pieces that matter as much, the better one
+                found.append((7 * gain / max(best.get(0, (1,))[0], 1) if g["slot"] == 0 else min(gain, 6) + min(gain, 90) / 1000, item, "gear"))
         return sorted(found, reverse=True)
 
     def _keeping(self):
@@ -270,7 +272,7 @@ class Shopping:
                 item = mine[0]
                 shop = next(s for s in self.shops["shops"] if s["key"] == self._best_shop(item))
                 pay = "I can pay for it" if sold[item] <= self._purse() else "we have enough if we pool our gil"
-                return f"{self._why(item)}I need a {names.get(item)} ({sold[item]} gil at {shop['name']}'s) and {pay}. Trip to town?", None, self._ask_with(item, sold[item])
+                return f"{self._why(item)}I need a {names.get(item)} ({sold[item]} gil {_at(shop)}) and {pay}. Trip to town?", None, self._ask_with(item, sold[item])
             if self._waiting_gil() >= MAIL_WORTH_A_TRIP:
                 return f"My things should have sold on the auction house by now, for about {self._waiting_gil()} gil. Can we go and pick it up?", None, ("auction",)
             if self._goods_worth() >= GOODS_WORTH_A_TRIP:
@@ -335,10 +337,12 @@ class Shopping:
         name = self.shops["names"].get(item)
         shop = next(s for s in self.shops["shops"] if s["key"] == self._best_shop(item))
         errand = Trip(self.name, f"needs a {name}", now)
-        errand.item, errand.plan, errand.stop, errand.going = item, {self.name: [item]}, shop, True
+        errand.item, errand.plan, errand.stop, errand.going = item, {self.name: [item]}, self._place_of(shop), True
+        if not errand.stop:
+            return False
         crew.errand = errand
         log.info("goes shopping alone for a %s at %s", name, shop["name"])
-        self._say_to_party(now, f"I have enough gil for a {name}, so I'm going to {shop['name']}'s shop on my own. You can fight on without me, and I'll come back right after.",
+        self._say_to_party(now, f"I have enough gil for a {name}, so I'm going to {_shop_name(shop)} on my own. You can fight on without me, and I'll come back right after.",
                            (name,), turns=1, urgency=1)
         return True
 
@@ -505,13 +509,18 @@ class Shopping:
             if s["key"] in trip.visited:
                 continue
             buyers = sum(any(self._best_shop(i) == s["key"] for i in wanted) for wanted in lists)
-            if buyers or selling:
+            s = self._place_of(s) if buyers else s
+            if s and s["zone"] and (buyers or selling):
                 near = s["zone"] == self.nav_zone
                 scored.append((near, buyers, -distance(s["pos"], self.me.pos) if near else 0, s["key"], s))
         return max(scored, key=lambda x: x[:4])[4] if scored else None
 
     def _best_shop(self, item):
         return min(((s["stock"][item], s["key"]) for s in self.shops["shops"] if item in s["stock"]), default=(0, None))[1]
+
+    def _place_of(self, shop):
+        """A shop as it is, and for the auction house its nearest counter."""
+        return shop if shop["zone"] else self._nearest(self.shops["counters"], shop["kind"], shop["name"])
 
     # ---- at the counter ----
 
@@ -691,6 +700,14 @@ class Shopping:
         self.gift = None
 
 
+def _shop_name(shop):
+    return shop["name"] if shop.get("kind") else f"{shop['name']}'s shop"
+
+
+def _at(shop):
+    return f"on {shop['name']}" if shop.get("kind") else f"at {shop['name']}'s"
+
+
 def cheapest(shops):
     """{item: lowest price}"""
     sold = {}
@@ -703,14 +720,16 @@ def cheapest(shops):
 def load(data, zones):
     """catalogue.json for the shops in these zones, with number keys and a price for everything sold somewhere."""
     data["shops"] = [s for s in data["shops"] if s["zone"] in zones]
-    for part in ("spells", "scrolls", "gear", "sell", "names", "auction", "stack", "all_names"):
+    for part in ("spells", "scrolls", "gear", "sell", "names", "auction", "stack", "all_names", "bids"):
         data[part] = {int(k): v for k, v in data[part].items()}
     for s in data["spells"].values():
         s["jobs"] = {int(k): v for k, v in s["jobs"].items()}
     for shop in data["shops"]:
         shop["stock"] = {int(k): v for k, v in shop["stock"].items()}
-    data["sold"] = cheapest(data["shops"])
     for part in ("counters", "guards"):
         data[part] = [p for p in data[part] if p["zone"] in zones]
     data["vendors"] = {s["npc"] for s in data["shops"] + data["guards"]} | {p["npc"] for p in data["people"].values()}
+    if data["counters"]:                # the auction house is one more shop, with counters in many places
+        data["shops"].append(dict(key="bids", kind="bids", name="the auction house", npc=None, zone=None, pos=None, menu=None, stock=data["bids"]))
+    data["sold"] = cheapest(data["shops"])
     return data

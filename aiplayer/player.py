@@ -50,6 +50,7 @@ TOO_WEAK, EVEN_MATCH, TOUGH, VERY_TOUGH = 64, 68, 69, 70
 ENGAGED, DEAD, IN_EVENT, HEALING = 1, 3, 4, 33
 JOBS = "none warrior monk white-mage black-mage red-mage thief paladin dark-knight beastmaster bard ranger samurai ninja dragoon summoner".split()
 PROVOKE = 35
+STUCK_FOR, STUCK_GAP = 300, 90      # seconds without a way, and the longest pause between two tries
 # By the skill of the weapon in hand: Combo, Wasp Sting, Fast Blade, Shining Strike, Heavy Swing
 WEAPONSKILL = {1: 1, 2: 16, 3: 32, 11: 160, 12: 176}
 PLANS = ("hunt", "rest in town", "explore")
@@ -63,6 +64,7 @@ FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{
 
 class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
+    stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
     def __init__(self, config, tables, world, brain, shops):
@@ -83,6 +85,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.nav = self.nav_zone = None
         self.following = self.stepping_off = None
         self.next_footing = self.no_way_until = 0.0
+        self.stuck = {}
         self.gap = random.uniform(1.5, 4.5)  # how close it follows
         self.last_invite = self.last_provoke = 0.0
         self.me = self.net = None
@@ -114,7 +117,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.c["login"], self.c["password"], self.name)
         self.me = State(char_id, self.name)
         self.net = Connection(self.tables, char_id, address, session, self.me.handle)
-        self.net.vendors = self.shops["vendors"]
+        self.net.vendors, self.net.bids = self.shops["vendors"], self.shops["bids"]
         self.c["friends"].add(char_id)  # shared by all the AI players
         self.net.friends = self.c["friends"]
         self.net.heals = self.heals
@@ -1164,6 +1167,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if not line:
             log.warning("no way from %s to %s", self.nav_zone, slug)
             self.busy_until = self.no_way_until = time.monotonic() + 10
+            self._stuck("way", slug, goal)
             return False
         tag, spot, to = line
         if distance(self.me.pos, spot) < 6:
@@ -1202,9 +1206,28 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.path = self.nav.path(self.me.pos, spot)[1:]
         if not self.path:
             log.warning("no path from %s to %s", [round(v) for v in self.me.pos], [round(v) for v in spot])
+            self._stuck("path", self.nav_zone, tuple(spot))
         elif distance(self.path[-1], spot) > 5:
             log.warning("the path stops %.0f yalms short", distance(self.path[-1], spot))
+        else:
+            self.stuck.pop("path", None)
         return bool(self.path)
+
+    def _stuck(self, why, slug, goal=None):
+        """Counts how long it can't get where it has to go. After five minutes it goes back to an entrance of the zone (scripts/commands/ai.lua)."""
+        now = time.monotonic()
+        zone, since, last, tried = self.stuck.get(why, (None, 0, 0, ()))
+        if zone != self.nav_zone or now - last > STUCK_GAP:
+            since, tried = now, ()
+        self.stuck[why] = (self.nav_zone, since, now, tried)
+        if now - since < STUCK_FOR or self.me.dead or self.me.event or self.me.in_mog_house:
+            return
+        at = self.world.entrance(self.nav_zone, self.me.pos, slug, goal, tried) or self.world.entrance(self.nav_zone, self.me.pos, slug, goal)
+        self.stuck = {why: (self.nav_zone, now, now, (*tried, at))}
+        if at:
+            log.info("stuck for five minutes: back to the entrance at %.0f, %.0f", at[0], at[2])
+            self.path = []
+            self.send(0x0B5, b"\0\0" + "!ai back {:.1f} {:.1f} {:.1f}".format(*at).encode() + b"\0")
 
     def _wander(self, reach):
         for _ in range(5):

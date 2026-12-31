@@ -39,6 +39,7 @@ TRADE_CANCEL = (0x033, struct.pack("<IHH", 1, 0, 0))
 
 GO_TO_PATIENT = re.compile(rb"!pl go \d{1,9} \d{1,3}\0")    # the healers' own command (healer.py)
 GO_TO_PLACE = re.compile(rb"!ai go \d{1,3}\0")              # and from a town to an outpost (teleports.py)
+GO_BACK = re.compile(rb"!ai back( -?\d{1,4}\.\d){3}\0")     # and to the entrance of the zone it is stuck in
 FIRST_MONSTER = 0x1000000                # characters have lower numbers than monsters and shopkeepers
 
 
@@ -50,7 +51,7 @@ class Refused(Exception):
     """The character tried to do something it is never allowed to do."""
 
 
-def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, trading_with=None, prices=(), heals=False):
+def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, trading_with=None, prices=(), heals=False, bids={}):
     if (kind, bytes(body)) == TRADE_CANCEL:
         return
     if kind == TRADE_REQUEST and struct.unpack_from("<I", body)[0] in friends:
@@ -79,8 +80,12 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         raise Refused("mail is only taken, never sent")
     if kind == 0x04D and body[0] in (0x01, 0x05, 0x06, 0x0A) and body[1] != 1:
         raise Refused("only the incoming mail is opened")
-    if kind == 0x04E and body[0] not in (0x04, 0x0A, 0x0B):
-        raise Refused("the auction house is only used to sell")
+    if kind == 0x04E and body[0] == 0x0E:
+        price, item, _, single = struct.unpack_from("<IHHI", body, 4)
+        if single != 1 or bids.get(item) != price:
+            raise Refused("only gear from the price list is bought on the auction house, at that price")
+    elif kind == 0x04E and body[0] not in (0x04, 0x0A, 0x0B):
+        raise Refused("the auction house is only used to sell, and to buy gear")
     if kind == 0x100 and (len(body) != 4 or body[0] > 22 or body[1] > 22):
         raise Refused("not a job")
     if kind == 0x077 and (len(body) != 20 or body[16] != 0 or body[17] not in (MAKE_LEADER, LEVEL_SYNC, END_SYNC)):
@@ -96,7 +101,7 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         # "!" starts a server command such as !hardcore
         if heals and kind == 0x0B5 and GO_TO_PATIENT.fullmatch(text):
             return
-        if kind == 0x0B5 and GO_TO_PLACE.fullmatch(text):
+        if kind == 0x0B5 and (GO_TO_PLACE.fullmatch(text) or GO_BACK.fullmatch(text)):
             return
         if text.lstrip()[:1] in (b"!", b"/", b"@", b"\0", b""):
             raise Refused(f"chat that looks like a command: {text[:20]!r}")
@@ -216,6 +221,7 @@ class Connection:
     friends = frozenset()  # character numbers of the AI players, the only ones it may trade with
     asked_by = trading_with = None
     prices = ()                         # what a shopkeeper may ask, nobody else has a bazaar
+    bids = {}                           # item -> what it may pay for one on the auction house
     heals = False                       # healers may have the server move them to who asked for one
 
     def _watch_trade(self, kind, part):
@@ -269,7 +275,7 @@ class Connection:
 
     def send(self, kind, body=b""):
         """Queues a packet for the next flush."""
-        check_allowed(kind, body, self.char_id, self.vendors, self.friends, self.asked_by, self.trading_with, self.prices, self.heals)
+        check_allowed(kind, body, self.char_id, self.vendors, self.friends, self.asked_by, self.trading_with, self.prices, self.heals, self.bids)
         self.waiting.append([None, packet(kind, body)])
 
     def flush(self):

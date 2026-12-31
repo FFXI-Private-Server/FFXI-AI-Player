@@ -2,12 +2,13 @@ import struct
 import unittest
 from types import SimpleNamespace as NS
 
-from aiplayer.healer import CURE, CURE_II, CURE_III, Ward, choose_cure
+from aiplayer.healer import CURE, CURE_II, CURE_III, ENGAGED, Ward, choose_cure, party_cure
 from aiplayer.net import Refused, check_allowed
 from aiplayer.player import HEALING, Player
-from aiplayer.state import Entity
+from aiplayer.nav import distance
+from aiplayer.state import Entity, Member
 
-BOOK = {1: {"name": "cure", "mp": 8, "cast": 2, "jobs": {3: 1}}, 2: {"name": "cure_ii", "mp": 24, "cast": 2.25, "jobs": {3: 11}}, 3: {"name": "cure_iii", "mp": 46, "cast": 2.5, "jobs": {3: 21}}}
+BOOK = {1: {"name": "cure", "kind": "heal", "mp": 8, "cast": 2, "jobs": {3: 1}}, 2: {"name": "cure_ii", "kind": "heal", "mp": 24, "cast": 2.25, "jobs": {3: 11}}, 3: {"name": "cure_iii", "kind": "heal", "mp": 46, "cast": 2.5, "jobs": {3: 21}}}
 
 
 def healer(health=100, away=8, zone=100):
@@ -32,7 +33,7 @@ class Healing(unittest.TestCase):
         return struct.unpack_from("<I", body, 8)[0]
 
     def test_which_cure(self):
-        self.assertEqual([choose_cure(h, [1, 2, 3]) for h in (100, 80, 79, 59, 39, 0)], [None, None, CURE, CURE_II, CURE_III, None])
+        self.assertEqual([choose_cure(h, [1, 2, 3]) for h in (100, 85, 84, 69, 49, 0)], [None, None, CURE, CURE_II, CURE_III, None])
         self.assertEqual((choose_cure(20, [1]), choose_cure(70, [3]), choose_cure(20, [])), (CURE, CURE_III, None))
 
     def test_cures_and_rests_in_between(self):
@@ -52,11 +53,72 @@ class Healing(unittest.TestCase):
         p._look_after(18.4, 0.3)
         self.assertEqual(self.spell(p), CURE)
 
+    def test_keeps_out_of_reach_of_the_fight(self):
+        p, them = healer(away=4)
+        p.nav, them.status = NS(walk=lambda a, b: [a, b], height=lambda spot: spot[1]), ENGAGED
+        for i in range(40):
+            p._look_after(10 + i * 0.3, 0.3)
+        self.assertAlmostEqual(distance(p.me.pos, them.pos), 16, delta=1)
+
+    def in_party(self, job=3, level=25, spells=(1, 2, 3), mob=None, **others):
+        """Someone in a party of three with a warrior and a thief who have that health."""
+        p, _ = healer()
+        p.me.job, p.me.level, p.me.spells, p.me.hp, p.me.mpp = job, level, set(spells), 200, 100
+        p.me.party_others = []
+        for id, (name, health) in enumerate(others.items(), 60):
+            p.me.entities[id] = Entity(id, id, player=True)
+            p.me.entities[id].pos = (12.0, 0.0, 0.0)
+            p.me.party_others.append(Member(id, id, name, hpp=health, hp=3 * health))
+        p.target, p.last_cast, p.next_resort, p.next_sit, p.next_back, p.backing, p.weakened = mob, 0.0, 0.0, 0.0, 0.0, (), set()
+        return p
+
+    def did(self, p):
+        """(who, 3 for a spell or 9 for an ability, which)"""
+        kind, body = p.sent[-1]
+        who, _, what = struct.unpack_from("<IHH", body)
+        return who, what, struct.unpack_from("<I", body, 8)[0]
+
+    def test_cures_the_party(self):
+        self.assertEqual([party_cure(h, m, [1, 2, 3]) for h, m in ((80, 60), (74, 20), (70, 90), (50, 200), (39, 60), (0, 300))], [None, CURE, CURE_II, CURE_III, CURE_III, None])
+        p = self.in_party(war=70, thf=35)
+        self.assertTrue(p._cast(10))
+        self.assertEqual(self.did(p), (61, 3, CURE_III))
+        self.assertTrue(p._cast(11))                    # still casting
+        self.assertEqual(len(p.sent), 1)
+        self.assertTrue(p._cast(14.5))                  # and straight on with the next one, though Cure III isn't back
+        self.assertEqual(self.did(p), (61, 3, CURE_II))
+
+    def test_gets_up_for_someone_in_danger(self):
+        p = self.in_party(war=45)
+        p.me.status = HEALING
+        self.assertTrue(p._cast(10))
+        self.assertEqual(p.sent, [(0x0E8, struct.pack("<I", 2))])
+        p = self.in_party(war=70)
+        p.me.status = HEALING
+        self.assertFalse(p._cast(10))
+
+    def test_benediction_when_someone_is_almost_dead(self):
+        p = self.in_party(war=20, thf=90)
+        self.assertTrue(p._cast(10))
+        self.assertEqual(self.did(p), (1, 9, 18))
+        self.assertTrue(p._cast(12))                    # once an hour: a cure next
+        self.assertEqual(self.did(p), (60, 3, CURE_III))
+        p = self.in_party(war=0, thf=90)                # nobody left to save
+        self.assertFalse(p._cast(10))
+
+    def test_the_others_use_theirs_in_a_fight(self):
+        mob = Entity(900, 90)
+        mob.hpp = 80
+        p = self.in_party(job=1, spells=(), mob=mob, thf=20)
+        self.assertTrue(p._cast(10))
+        self.assertEqual(self.did(p), (1, 9, 16))
+        self.assertFalse(self.in_party(job=1, spells=(), thf=20)._cast(10))
+
     def test_follows(self):
         p, them = healer(away=30)
         for i in range(40):
             p._look_after(10 + i * 0.3, 0.3)
-        self.assertAlmostEqual(p.me.pos[0], 25, delta=1.5)
+        self.assertAlmostEqual(p.me.pos[0], 16, delta=1.5)
         self.assertEqual(p.sent[-1][0], 0x0E8)
 
     def test_has_itself_moved_when_far_away(self):

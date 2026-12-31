@@ -12,27 +12,41 @@ import time
 from .nav import distance
 
 log = logging.getLogger("healer")
-HEALING = 33
+ENGAGED, HEALING = 1, 33
 ASK_EVERY = 3
 GO_AGAIN = 10                   # seconds until it asks the server again to move it
-REACH, STAY, NEAR, LOST = 19, 13, 5, 60     # yalms: cures reach, walks after them, how near it goes, has the server move it
+REACH, STAY, NEAR, LOST = 19, 17, 14, 60    # yalms: cures reach, walks after them, how near it goes, has the server move it
+TOO_NEAR = 12                   # yalms: attacks that hit everyone around reach about this far
 CURE, CURE_II, CURE_III = 1, 2, 3
 RECAST = {CURE: 5.5, CURE_II: 6, CURE_III: 6.5}
 
 
 def choose_cure(health, ready):
     """The spell for someone with that much health (%), of those it can cast now. None if they are fine."""
-    if not 0 < health < 80:
+    if not 0 < health < 85:
         return None
-    best = CURE_III if health < 40 else CURE_II if health < 60 else CURE
+    best = CURE_III if health < 50 else CURE_II if health < 70 else CURE
     return max((s for s in ready if s <= best), default=min(ready, default=None))
+
+
+HEALS = {CURE: 30, CURE_II: 90, CURE_III: 190}      # about how much health each gives back
+
+
+def party_cure(health, missing, ready):
+    """The spell for someone in the party with that much health (%), who misses that many points. None if it can wait."""
+    if not ready or not 0 < health < 75:
+        return None
+    if health < 40:
+        return max(ready)                       # about to die: the strongest there is
+    return max((s for s in ready if HEALS[s] <= missing * 1.3), default=min(ready))
 
 
 class Healer:
     """The part of Player that looks after a beginner."""
 
     patient, fetch = None, False        # fetch: have the server move it there, however near they seem
-    next_ask_patient = next_go = next_sit = 0.0
+    next_ask_patient = next_go = next_sit = next_back = 0.0
+    backing = ()                        # its way out of the reach of what they fight
 
     @property
     def heals(self):
@@ -77,7 +91,15 @@ class Healer:
             if not self.path or distance(self.path[-1], them.pos) > 6:
                 self.path = []
                 return self._go_to_patient(now)
-        if self.path:
+        if not self.path and away < TOO_NEAR and them.status == ENGAGED and now >= self.next_back:
+            self.next_back = now + 5
+            if self._stand(now):
+                self.backing = self._way_back(them.pos, STAY - 1)
+        if self.backing:
+            self.path = self.backing
+            self._walk(dt)
+            self.backing, self.path = self.path, []
+        elif self.path:
             self._walk(dt, stop=NEAR)
         else:
             self._sit(now)
@@ -112,7 +134,7 @@ class Healer:
             return True
         self._face(spot)
         self.action(0x03, target, spell)
-        self.casting_until, self.path = now + book[spell]["cast"] + 1.5, []
+        self.casting_until, self.path, self.backing = now + book[spell]["cast"] + 1.5, [], ()
         self.recast[spell] = now + book[spell]["cast"] + RECAST[spell]
         log.info("casting %s on %s at %d%%", book[spell]["name"], "itself" if target is me else self.patient["name"], target.hpp)
         return True

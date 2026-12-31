@@ -32,7 +32,7 @@ from .seller import Seller, stock
 from .teleports import Teleports
 from .town import Town
 from .guests import Guests, calls_for
-from .healer import Healer
+from .healer import REACH, RECAST, Healer, party_cure
 from .hunting import Hunting
 
 log = logging.getLogger("player")
@@ -51,6 +51,8 @@ ENGAGED, DEAD, IN_EVENT, HEALING = 1, 3, 4, 33
 JOBS = "none warrior monk white-mage black-mage red-mage thief paladin dark-knight beastmaster bard ranger samurai ninja dragoon summoner".split()
 PROVOKE = 35
 STUCK_FOR, STUCK_GAP = 300, 90      # seconds without a way, and the longest pause between two tries
+# The strongest thing each job can do, once an hour: Mighty Strikes, Hundred Fists, Benediction, Manafont, Chainspell, Perfect Dodge
+LAST_RESORT, HOUR = {1: 16, 2: 17, 3: 18, 4: 19, 5: 20, 6: 21}, 3600
 # By the skill of the weapon in hand: Combo, Wasp Sting, Fast Blade, Shining Strike, Heavy Swing
 WEAPONSKILL = {1: 1, 2: 16, 3: 32, 11: 160, 12: 176}
 PLANS = ("hunt", "rest in town", "explore")
@@ -104,7 +106,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.resting = False
         self.stood_up = 0               # times it asked to stand up without the server showing it
         self.last_cast = self.casting_until = 0.0
-        self.recast = {}
+        self.recast, self.next_resort, self.next_sit, self.next_back, self.backing = {}, 0.0, 0.0, 0.0, ()
         self.moving = 0
         self.dead_since = self.event_since = None
         self.rest_spot, self.weakened = None, set()
@@ -881,7 +883,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
 
     def _engage(self, now, entity, why):
         self.target, self.fight_started, self.path, self.resting = entity, now, [], False
-        self.last_attack, self.weakened = 0.0, set()
+        self.last_attack, self.weakened, self.backing = 0.0, set(), ()
         if why.endswith("said so"):
             self.stand_until = now + 120        # a person wants this fight
         log.info("fighting a %s (%s)", self._monster(entity.id), why)
@@ -891,6 +893,17 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.skip[self.target.id] = time.monotonic() + 15
         self.target, self.path = None, []
         self.busy_until = time.monotonic() + random.uniform(1.0, 3.0)
+
+    def _way_back(self, spot, far):
+        """The way to a place that far from the spot, as straight away from it as can be walked. Empty if there is none."""
+        me = self.me
+        ahead = math.atan2(me.pos[2] - spot[2], me.pos[0] - spot[0])
+        for turn in (0, 0.6, -0.6, 1.2, -1.2):
+            to = (spot[0] + far * math.cos(ahead + turn), me.pos[1], spot[2] + far * math.sin(ahead + turn))
+            route = self.nav.walk(me.pos, to) if self.nav else []
+            if route and apart(route[-1], to) < 3 and sum(distance(a, b) for a, b in zip(route, route[1:])) < 1.5 * far:
+                return route[1:]
+        return []
 
     def _someone_in_front(self, mob):
         """Is anyone else in the party fighting right there? If not, a mage has to use its staff too."""
@@ -922,9 +935,17 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
                 self.action(0x04, me)
             return self._fight_over()
         if back:
-            if away > 14:
+            # Out of the reach of what hits everyone around the monster, but near enough to cast at the ones who fight it
+            if self.backing:
+                self.path = self.backing
+                self._walk(dt)
+                self.backing, self.path = self.path, []
+            elif away > 18:
                 self.path = route[1:] or [mob.pos]
-                self._walk(dt, stop=12)
+                self._walk(dt, stop=16)
+            elif away < 13 and now >= self.next_back:
+                self.next_back = now + 5
+                self.backing = self._way_back(mob.pos, 16)
         elif away > 2.2:
             self.path = route[1:] or [mob.pos]
             self._walk(dt, stop=1.8)
@@ -940,23 +961,47 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self.action(0x07, mob, WEAPONSKILL[weapon["skill"]])
             self.last_attack = now
 
+    def _last_resort(self, now):
+        """The ability it has once an hour, when someone in the party is about to die. True if it used it."""
+        me, mob = self.me, self.target
+        if now < self.next_resort or me.job not in LAST_RESORT or me.status == HEALING:
+            return False
+        near = [m.hpp for m in me.party_others if m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < REACH]
+        if not near or not 0 < min([me.hpp, *(h for h in near if h > 0)]) < 25:
+            return False
+        if me.job != 3 and (not mob or mob.hpp < 25):       # the others can only win the fight sooner
+            return False
+        self.next_resort = now + HOUR
+        self.action(0x09, me, LAST_RESORT[me.job])
+        self.casting_until, self.path = now + 1.5, []
+        log.info("using the ability it has once an hour")
+        return True
+
     def _cast(self, now):
         """Heals itself or the party, weakens or attacks. True while casting, when it has to stand still."""
         me, book = self.me, self.shops["spells"]
-        if now < self.casting_until:
+        if now < self.casting_until or self._last_resort(now):
             return True
         ready = {k: s for k, s in book.items() if k in me.spells and me.mp >= s["mp"] and s["jobs"].get(me.job, 99) <= me.level}
-        if not ready or now - self.last_cast < 7 or me.status == HEALING:
-            return False
+        heals = [k for k, s in ready.items() if s["kind"] == "heal"]
         spell = target = None
-        heals = sorted((k for k, s in ready.items() if s["kind"] == "heal"), key=lambda k: ready[k]["mp"])
         if heals:
-            hurt = [(m.hpp, m) for m in me.party_others if 0 < m.hpp < 60 and m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < 18]
-            if me.hpp < 55:
-                hurt.append((me.hpp, me))
-            if hurt:
-                health, target = min(hurt, key=lambda h: h[0])
-                spell = heals[-1] if health < 40 or len(heals) == 1 else heals[-2]
+            hurt = [(m.hpp, m.hp, m) for m in me.party_others if 0 < m.hpp < 75 and m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < REACH]
+            if me.hpp < 70:
+                hurt.append((me.hpp, me.hp, me))
+            can = [k for k in heals if now >= self.recast.get(k, 0)]
+            if hurt and can:
+                health, points, target = min(hurt, key=lambda h: h[0])
+                if me.status == HEALING:
+                    if health >= 50:
+                        return False            # resting: only gets up for someone in danger
+                    if now >= self.next_sit:
+                        self.next_sit = now + 1
+                        self.send(0x0E8, struct.pack("<I", 2))
+                    return True
+                spell = party_cure(health, points * (100 - health) / health, can)
+        if not ready or me.status == HEALING or not spell and now - self.last_cast < 7:
+            return False
         mob = self.target
         # Healers keep half their magic for healing
         if not spell and mob and mob.id in me.entities and mob.claim and mob.hpp > 20 and distance(mob.pos, me.pos) < 19 and me.mpp > (50 if heals else 10):
@@ -971,7 +1016,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             return False
         self._face(me.entities[target.id].pos if target is not me else mob.pos if mob else me.pos)
         self.action(0x03, target, spell)
-        self.last_cast, self.casting_until, self.path = now, now + book[spell]["cast"] + 2, []
+        self.last_cast, self.casting_until, self.path = now, now + book[spell]["cast"] + (1.5 if spell in heals else 2), []
+        if spell in heals:
+            self.recast[spell] = now + book[spell]["cast"] + RECAST[spell]
         log.debug("casting %s", book[spell]["name"])
         return True
 

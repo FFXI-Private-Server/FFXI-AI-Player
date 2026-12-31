@@ -52,6 +52,7 @@ class Member:
     level: int = 0                      # 0: in another zone, or anonymous
     synced_to: bool = False             # everyone's level is limited to theirs
     pos: tuple | None = None            # on the map, if in the same zone: asked for with 0x0D2
+    hp: int = 0
 
 
 @dataclass
@@ -212,7 +213,7 @@ class State:
             if d[0x21]:
                 self._job(d[0x20], d[0x21])
         elif key in self.party:
-            self.party[key].hpp = hpp
+            self.party[key].hp, self.party[key].hpp = u32(d, 8), hpp
             self.party[key].level = d[0x21] or self.party[key].level
 
     def _x0dd(self, d):
@@ -222,7 +223,7 @@ class State:
         if key == self.id:
             self.hp, self.mp, self.tp, self.hpp = u32(d, 8), u32(d, 0x0C), u32(d, 0x10), d[0x1D]
         before = self.party.get(key)
-        self.party[key] = Member(key, u16(d, 0x18), text(d, 0x28, 0x38), u16(d, 0x20), bool(u32(d, 0x14) & 4), d[0x1D], d[0x22], d[0x23], bool(u32(d, 0x14) & 0x100), before.pos if before else None)
+        self.party[key] = Member(key, u16(d, 0x18), text(d, 0x28, 0x38), u16(d, 0x20), bool(u32(d, 0x14) & 4), d[0x1D], d[0x22], d[0x23], bool(u32(d, 0x14) & 0x100), before.pos if before else None, u32(d, 8))
 
     def _x0a0(self, d):
         """Where someone in the party is, as on the map in the game."""

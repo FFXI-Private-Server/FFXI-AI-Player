@@ -18,7 +18,7 @@ def leader(missing_zone=2, trip=None, order=None):
     other = NS(name="[AI]Kuku", free=True, busy=False, resting=False, _waits_for_escort=lambda: False, _job_due=lambda: False,
                me=NS(id=2, zone=missing_zone, pos=(90, 0, 0), in_mog_house=False, dead=False, hpp=100, party_others=[1], event=None))
     p.helping = None
-    p.crew = NS(players=[p, other], away=None, moogle=None, waiting_since=None, trip=trip, order=order, guests={"Kbtaru": {"out": None}})
+    p.crew = NS(players=[p, other], away=None, moogle=None, waiting_since=None, trip=trip, order=order, slips=[], guests={"Kbtaru": {"out": None}})
     return p
 
 

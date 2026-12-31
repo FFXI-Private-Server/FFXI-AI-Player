@@ -30,6 +30,7 @@ from .shopping import Shopping
 from .state import State
 from .seller import Seller, stock
 from .teleports import Teleports
+from .training import LASTS, Training
 from .town import Town
 from .guests import Guests, calls_for
 from .healer import REACH, RECAST, Healer, party_cure
@@ -51,6 +52,7 @@ TOO_WEAK, EVEN_MATCH, TOUGH, VERY_TOUGH = 64, 68, 69, 70
 ENGAGED, DEAD, IN_EVENT, HEALING = 1, 3, 4, 33
 JOBS = "none warrior monk white-mage black-mage red-mage thief paladin dark-knight beastmaster bard ranger samurai ninja dragoon summoner".split()
 PROVOKE = 35
+AGAIN = {"drain": 60, "sleep": 30, "regen": 12, "guard all": 15, "guard": 5, "enchant": 10, "banish": 15}      # seconds between two casts
 STUCK_FOR, STUCK_GAP = 300, 90      # seconds without a way, and the longest pause between two tries
 # The strongest thing each job can do, once an hour: Mighty Strikes, Hundred Fists, Benediction, Manafont, Chainspell, Perfect Dodge
 LAST_RESORT, HOUR = {1: 16, 2: 17, 3: 18, 4: 19, 5: 20, 6: 21}, 3600
@@ -65,7 +67,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
@@ -225,6 +227,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self._new_level()
         self._attack_when_there(now)
         self._errands(now)
+        self._review(now)
         self._chat(now)
         if now >= self.ready_at and me.in_mog_house:
             self._in_mog_house(now)
@@ -269,6 +272,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self._attacked(now, actor, target)
         if target == self.me.id and actor in self.me.entities and not self.me.entities[actor].player:
             self.last_hit = now
+            self._hit_by(now, self.me.entities[actor])
             if not self.target and not self.flight and not self.pull and not self.heals:
                 self._engage(now, self.me.entities[actor], "it attacked me")
 
@@ -575,6 +579,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if self.team and self.crew.goal:
             facts.append(f"the party is saving gil for {self.crew.goal[0]}'s {self.shops['names'].get(self.crew.goal[1])}")
         wants = self._wants()
+        needs = self._priorities() if not self.sells and not self.heals else []
+        if needs:
+            facts.append("what you need most right now: " + "; then ".join(what for _, what, _ in needs[:2]))
         if wants:
             facts.append("you would like: " + ", ".join(f"{self.shops['names'].get(i, '?')} ({self.shops['sold'][i]} gil)" for _, i, _ in wants[:3]))
         if to_party and self.team:
@@ -817,6 +824,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if self.dead_since is None:
             self.dead_since = now
             self.counts["deaths"] += 1
+            self._look_at_fall(now)
+            self.buffed = {k: t for k, t in self.buffed.items() if k[1] != self.me.id}
             self.falls += 1
             if self.team:
                 self.crew.wins = -5  # pick easier fights for a while
@@ -887,6 +896,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
     def _engage(self, now, entity, why):
         self.target, self.fight_started, self.path, self.resting = entity, now, [], False
         self.last_attack, self.weakened, self.backing = 0.0, set(), ()
+        self.blamed, self.sneaking = frozenset(), None
         if why.endswith("said so"):
             self.stand_until = now + 120        # a person wants this fight
         log.info("fighting a %s (%s)", self._monster(entity.id), why)
@@ -919,6 +929,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             if me.status == ENGAGED:
                 self.action(0x04, me)
             return self._fight_over()
+        self._look_at_magic(now)
         if self._cast(now):
             return
         away = apart(me.pos, mob.pos)
@@ -952,10 +963,14 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         elif away > 2.2:
             self.path = route[1:] or [mob.pos]
             self._walk(dt, stop=1.8)
+        elif self._sneak(now, mob, away):
+            self._walk(dt)
         self._face(mob.pos)
-        if me.job == 1 and me.level >= 5 and me.party_others and self._role() in ("tank", "puller") and me.status == ENGAGED and away < 14 and now - self.last_provoke > 31:
+        if me.job == 1 and me.level >= 5 and me.party_others and self._role() in ("tank", "puller") and me.status == ENGAGED and away < 14 and now - self.last_provoke > 31 and self._wants_to_provoke(mob):
             self.action(0x09, mob, PROVOKE)
             self.last_provoke = now
+        if not back and self._abilities(now, mob, away):
+            return
         weapon = self._usable(me.items.get(me.worn.get(0)))
         if me.status != ENGAGED and not back and away < 25 and now - self.last_attack > 3:
             self.action(0x02, mob)
@@ -988,8 +1003,10 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         ready = {k: s for k, s in book.items() if k in me.spells and me.mp >= s["mp"] and s["jobs"].get(me.job, 99) <= me.level}
         heals = [k for k, s in ready.items() if s["kind"] == "heal"]
         spell = target = None
+        remember = ()
         if heals:
-            hurt = [(m.hpp, m.hp, m) for m in me.party_others if 0 < m.hpp < 75 and m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < REACH]
+            below = self._habit("cure at")
+            hurt = [(m.hpp, m.hp, m) for m in me.party_others if 0 < m.hpp < below and m.id in me.entities and distance(me.entities[m.id].pos, me.pos) < REACH]
             if me.hpp < 70:
                 hurt.append((me.hpp, me.hp, me))
             can = [k for k in heals if now >= self.recast.get(k, 0)]
@@ -1002,14 +1019,28 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
                         self.next_sit = now + 1
                         self.send(0x0E8, struct.pack("<I", 2))
                     return True
-                spell = party_cure(health, points * (100 - health) / health, can)
+                spell = party_cure(health, points * (100 - health) / health, can, below)
+                if spell and 25 < health < 45 and self._can("divine seal", now):
+                    self.casting_until = now + 1
+                    return self._use(now, "divine seal")
         if not ready or me.status == HEALING or not spell and now - self.last_cast < 7:
             return False
         mob = self.target
+        asleep = None if spell else self._sleep_spell(now, mob)
+        if asleep:
+            if self._can("elemental seal", now):
+                self.casting_until = now + 1
+                return self._use(now, "elemental seal")
+            spell, target = asleep
+            remember = [("sleep", target.id)]
+        support = None if spell else self._support_spell(now, mob)
+        if support:
+            spell, target, remember = support
         # Healers keep half their magic for healing
         if not spell and mob and mob.id in me.entities and mob.claim and mob.hpp > 20 and distance(mob.pos, me.pos) < 19 and me.mpp > (50 if heals else 10):
-            weaken = [k for k, s in ready.items() if s["kind"] == "weaken" and k not in self.weakened]
-            nukes = sorted((k for k, s in ready.items() if s["kind"] == "nuke"), key=lambda k: ready[k]["mp"])
+            weaken = self._useful([k for k, s in ready.items() if s["kind"] == "weaken" and k not in self.weakened])
+            harm = {"nuke"} | ({"drain"} if me.hpp < 75 else set()) | ({"banish"} if not me.party_others or me.mpp > 75 else set())
+            nukes = sorted((k for k, s in ready.items() if s["kind"] in harm and now >= self.recast.get(k, 0)), key=lambda k: ready[k]["mp"]) if self._may_nuke(now, mob) else []
             if weaken and mob.hpp > 50:
                 spell, target = weaken[0], mob
                 self.weakened.add(spell)
@@ -1022,6 +1053,13 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.last_cast, self.casting_until, self.path = now, now + book[spell]["cast"] + (1.5 if spell in heals else 2), []
         if spell in heals:
             self.recast[spell] = now + book[spell]["cast"] + RECAST[spell]
+            saved = next((p for p in self.team if p.me and p.me.id == target.id), None) if target.hpp < 30 and target is not me else None
+            if saved:
+                saved._react(now, f"{self.name} just saved you with a cure at the last moment. Thank {self.name}.", 0.3)
+        else:
+            self.recast[spell] = now + book[spell]["cast"] + AGAIN.get(book[spell]["kind"], 0)
+        for key in remember:
+            self.buffed = {k: t for k, t in self.buffed.items() if t > now} | {key: now + LASTS["guard" if key[0] in ("prote", "shell") else key[0]]}
         log.debug("casting %s", book[spell]["name"])
         return True
 
@@ -1063,6 +1101,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         waited = now - self.crew.waiting_since
         if waited > 15 and not self.crew.waiting_said:
             self.crew.waiting_said = True
+            for p in self.team:
+                if p.name in missing and p.me and not p.me.dead and not p.resting and not self._told_to_go():
+                    self._slip(now, p.name, "late")
             self._say_to_party(now, f"We're waiting here for {' and '.join(missing)}.", tuple(missing))
         # Someone coming back from the home point needs a while. After that, carry on with who is here.
         return waited < (30 if self._told_to_go() else LONGEST_WAIT)
@@ -1163,6 +1204,11 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             # Farming: go for what pays best nearby
             worth = self.world.loot(self.nav_zone, self.shops["prices"])
             near.sort(key=lambda n: n[0] - 4 * worth.get(n[1], 0))
+        room = max((p._habit("room") for p in self.team), default=0) if self.team else self._habit("room")
+        if room:
+            # They have learned to leave those alone that stand in a crowd
+            alive = [e.pos for e in me.entities.values() if not e.player and e.hpp > 0 and self._is_monster(e)]
+            near.sort(key=lambda n: n[0] + 15 * (sum(distance(at, me.entities[n[1]].pos) < room for at in alive) - 1))
         for _, key in near[:6]:
             mob = me.entities[key]
             seen = self.checked.get(key)

@@ -21,7 +21,10 @@ MENUS = {"Regine": [0, 1]}
 STOCK = re.compile(r"\{\s*xi\.item\.(\w+),\s*(\d+),?\s*(\d)?,?\s*\}")
 SPELLS = {"heal": ["cure", "cure_ii", "cure_iii"],
           "nuke": ["stone", "water", "aero", "fire", "blizzard", "thunder", "stone_ii", "water_ii"],
-          "weaken": ["dia", "paralyze", "slow", "blind", "poison", "bio"]}
+          "weaken": ["dia", "paralyze", "slow", "blind", "poison", "bio"],
+          # What aiplayer/training.py uses
+          "banish": ["banish"], "drain": ["drain", "aspir"], "sleep": ["sleep"], "regen": ["regen"],
+          "guard": ["protect", "shell"], "guard all": ["protectra", "shellra"], "enchant": ["enthunder", "enstone"]}
 JOBS = {"war": 1, "mnk": 2, "whm": 3, "blm": 4, "rdm": 5, "thf": 6}
 MAX_LEVEL = 50
 ONLY_RACE = 276                 # item mod: only some races can wear it

@@ -14,6 +14,7 @@ import random
 import re
 import struct
 import time
+from collections import deque
 from pathlib import Path
 
 from .brain import clean
@@ -79,6 +80,7 @@ class Crew:
         self.goal = None                # (player, item) they are saving for
         self.activity = self.last_activity = None    # what the party voted to do, see goals.py
         self.tried, self.next_decision = {}, 0.0
+        self.slips, self.told_off, self.praised, self.next_advice = deque(maxlen=60), {}, {}, 0.0      # see training.py
         self.moogle, self.moogle_since = None, 0.0   # where they all go to change jobs, see jobs.py
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
         self.wins, self.waiting_since = 0, None

@@ -71,7 +71,7 @@ class Together(unittest.TestCase):
             def send(self, kind, body=b""):
                 self.sent.append(kind)
         poor, own, other = P("poor", 1, "A", 10, self.lines[0]), P("own", 2, "A", 900, self.lines[1]), P("other", 3, "B", 9000, self.lines[2])
-        poor._short_for_gear = lambda: 300
+        poor._short_for_gear, poor.me.items = (lambda: 300), {}
         for a in (poor, own, other):
             a.me.entities = {b.me.id: NS(id=b.me.id, index=b.me.id, player=True, name=b.name, pos=b.me.pos) for b in (poor, own, other) if b is not a}
         now = time.monotonic()
@@ -79,6 +79,10 @@ class Together(unittest.TestCase):
         for s in (own, other):
             ask(s)
             self.assertIsNone(s.answers.get(timeout=3)[1])
+        poor.me.items = dict.fromkeys(range(30), 4096)
+        self.assertFalse(poor._see_seller(now, 0.3))
+        self.assertTrue(poor.answers.empty())           # the server gives no gil to a full bag
+        poor.me.items = {}
         self.assertFalse(poor._see_seller(now, 0.3))
         (_, gil), found = poor.answers.get(timeout=3)
         self.assertEqual((gil, found["name"]), (300, "own"))

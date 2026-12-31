@@ -164,15 +164,17 @@ class Goals:
         random.shuffle(options)         # small models like whatever comes first
         listed = " ".join(f"{kind}: {o['what']}. {o['why']}." for kind, o in options)
         last = f" Last time you all did this: {self.crew.last_activity}; a change is nice, but it's up to you." if self.crew.last_activity else ""
+        needs = "; ".join(what for _, what, _ in self._priorities()[:2])
+        needs = f" ({needs})" if needs else ""
         schema = {"type": "object", "required": ["say", "choice"], "properties": {"say": {"type": "string"}, "choice": {"type": "string", "enum": [k for k, _ in options]}}}
         self.brain.ask(self.answers, ("vote", trip), self._persona(to_party=True), self._party_history() + [{"role": "user", "content":
-            f"(Your party decides what to do for the next hour. The options are: {listed}{last} Think about your gil, your level, what you need and what sounds fun to you. "
+            f"(Your party decides what to do for the next hour. The options are: {listed}{last} Think about what you need most yourself{needs} and what sounds fun to you. "
             "'say' is one short line to the party with what you want to do and why. You can disagree with the others, and don't repeat them. 'choice' is the option you just argued for.)"}], schema, 1)
 
     def _chosen(self, now, trip, answer):
         choice = answer.get("choice") if isinstance(answer, dict) else None
         if choice not in trip.options:
-            choice = "level"
+            choice = self._best_option(trip.options)
         words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
         choice = trip.votes[self.name] = said_choice(words, choice, trip.options)
         if self.crew.trip is trip:

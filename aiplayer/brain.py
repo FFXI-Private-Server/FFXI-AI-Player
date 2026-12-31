@@ -52,11 +52,11 @@ def split_line(words, limit=120):
 class Brain:
     """Asks the model. The desk decides whose question is next, see desk.py."""
 
-    def __init__(self, url, model):
-        self.url, self.model = url.rstrip("/"), model
+    def __init__(self, url, model, thinks=False):
+        self.url, self.model, self.thinks = url.rstrip("/"), model, thinks     # thinks: a model that would think out loud first, which takes too long
 
     def query(self, system, messages, schema, temperature=0.8, model=None):
-        body = {"model": model or self.model, "stream": False, "format": schema, "keep_alive": "30m",
+        body = {"model": model or self.model, "stream": False, **({"think": False} if self.thinks else {}), "format": schema, "keep_alive": "30m",
                 "options": {"temperature": temperature, "num_ctx": 4096, "num_predict": 160},
                 "messages": [{"role": "system", "content": system}] + messages}
         request = urllib.request.Request(self.url + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})

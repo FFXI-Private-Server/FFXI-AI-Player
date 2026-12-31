@@ -13,7 +13,7 @@ BOOK = {1: {"name": "cure", "kind": "heal", "mp": 8, "cast": 2, "jobs": {3: 1}},
 
 def healer(health=100, away=8, zone=100):
     p = Player.__new__(Player)
-    p.name, p.c, p.sent, p.path, p.recast, p.last_hit, p.casting_until, p.busy_until, p.nav_zone = "[AI]Nara", {"heals": True, "home": "windurst_woods"}, [], [], {}, 0.0, 0.0, 0.0, "west_ronfaure"
+    p.name, p.c, p.sent, p.path, p.recast, p.last_hit, p.casting_until, p.busy_until, p.nav_zone = "[AI]Nara", {"heals": True, "home": "windurst_woods", "ai_names": set()}, [], [], {}, 0.0, 0.0, 0.0, "west_ronfaure"
     p.shops, p.nav = {"spells": BOOK}, None
     p.brain, p.answers = NS(request=lambda *a, **k: None), None
     them = Entity(50, 7, player=True)
@@ -22,6 +22,8 @@ def healer(health=100, away=8, zone=100):
     p.send = lambda kind, body=b"": p.sent.append((kind, body))
     p._way_after = lambda spot: [p.me.pos, spot]
     p.patient = {"id": 50, "name": "Bob", "zone": 100, "out": True}
+    p.crew = NS(players=[p])
+    p.memory, p.used = {}, {"divine seal": 9e9}
     p.moving, p.next_look, p.ailments = 0, 1e9, {}
     return p, them
 

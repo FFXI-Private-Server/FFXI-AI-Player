@@ -94,6 +94,8 @@ class Danger:
     def _in_danger(self, now, dt):
         """Joins the fight when the party is attacked, or runs. True while running."""
         if self.flight:
+            if self._can("flee", now):
+                self._use(now, "flee")
             return self._run(now, dt)
         foes = [f for f in self._foes(now) if not self._hold(now, f)]
         if not foes:

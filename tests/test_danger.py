@@ -15,6 +15,7 @@ class P(Danger):
         self.crew, self.foes, self.foe_on, self.checked, self.hands_off, self.target, self.path, self.resting = None, {}, {}, {}, {}, None, [], False
         self.nav_zone, self.leaving_at = "here", 0
         self.levels = {900: 10, 901: 10, 902: 25}
+        self._can = lambda what, now: False
         self.world = NS(monsters=lambda z: {900: "Bee", 901: "Yagudo", 902: "Dragon"}, notorious=lambda z: {}, spawn_levels=lambda z: self.levels, exits={"here": [LINE]}, title=lambda s: s.replace("_", " "))
         self.nav = NS(path=lambda a, b: [a, b])
         self.c = {"ai_names": ["[AI]Bert", "[AI]Lana"]}

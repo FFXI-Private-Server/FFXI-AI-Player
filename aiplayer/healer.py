@@ -35,9 +35,9 @@ def choose_cure(health, ready):
 HEALS = {CURE: 30, CURE_II: 90, CURE_III: 190}      # about how much health each gives back
 
 
-def party_cure(health, missing, ready):
+def party_cure(health, missing, ready, below=75):
     """The spell for someone in the party with that much health (%), who misses that many points. None if it can wait."""
-    if not ready or not 0 < health < 75:
+    if not ready or not 0 < health < below:
         return None
     if health < 40:
         return max(ready)                       # about to die: the strongest there is

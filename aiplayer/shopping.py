@@ -28,6 +28,7 @@ VOTE_TIME = 90
 MAX_STOPS = 8
 WORTH_A_TRIP, WORTH_SAVING = 4, 8
 MOST_TO_SAVE = 3000
+SPELL_WORTH = {"heal": 10, "nuke": 8, "regen": 8, "guard all": 7, "guard": 6, "sleep": 6, "drain": 5}      # 4 for the others
 # The reason comes first, so that the vote follows from it
 VOTE = {"type": "object", "required": ["say", "vote"], "properties": {"say": {"type": "string"}, "vote": {"type": "string", "enum": ["yes", "no"]}}}
 
@@ -120,7 +121,7 @@ class Shopping:
                 needed = self.shops["spells"][spell]["jobs"].get(me.job)
                 if needed and needed <= me.level and spell not in spells and me.spells_known:
                     kind = self.shops["spells"][spell]["kind"]
-                    found.append(({"heal": 10, "nuke": 8, "weaken": 4}[kind], item, "scroll"))
+                    found.append((SPELL_WORTH.get(kind, 4), item, "scroll"))
                 continue
             g = self._usable(item)
             gain = total(self._outfit([*mine, (item, item)])) - total(best) if g else 0

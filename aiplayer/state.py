@@ -31,6 +31,7 @@ class Entity:
     id: int
     index: int
     pos: tuple = (0.0, 0.0, 0.0)
+    dir: int = 0
     hpp: int = 100
     status: int = 0
     claim: int = 0
@@ -152,7 +153,7 @@ class State:
         e = self.entities.setdefault(key, Entity(key, u16(d, 8), player=player))
         e.seen = time.monotonic()
         if flags & 1:
-            e.pos = struct.unpack_from("<3f", d, 0x0C)
+            e.pos, e.dir = struct.unpack_from("<3f", d, 0x0C), d[0x0B]
             e.target = u32(d, 0x18) >> 17
         if flags & 2:
             e.claim = u32(d, 0x2C)

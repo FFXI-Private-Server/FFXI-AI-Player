@@ -22,6 +22,7 @@ from .net import TRADE_CANCEL, Connection, Lobby
 from .peers import Peers
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
 from .boss import Boss
+from .relay import Relay
 from .company import BRING, Company
 from .danger import BREATHER, Danger
 from .goals import Goals, activity_order
@@ -69,7 +70,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Boss, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Boss, Relay, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
@@ -394,6 +395,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
                 return self._give_as_told(now, sender, channel, *order)
             return self._tell(now, sender, "We only share gil among ourselves, when our party votes for it.", ("vote",), channel)
         if boss and self._report_on(now, sender, channel, text):
+            return
+        if self._pass_on_to_party(now, channel, sender, text):
             return
         if about_others(text, self.name, self._names_around(sender)):
             return self._keep_quiet(now, channel, sender)

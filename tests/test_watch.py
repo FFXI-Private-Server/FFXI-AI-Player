@@ -15,7 +15,7 @@ class W(Watch):
         self.path, self.passed, self.warned_of, self.next_clear, self.said, self.resting = [], {}, {}, 0.0, [], False
         self.levels = {900: 30, 901: 30, 902: 12}
         self.world = NS(hunters=lambda z: {900: ("sight",), 901: ("magic",), 902: ("sight",)})
-        self.nav = NS(walk=lambda a, b: [a, b])
+        self.nav = NS(walk=lambda a, b: [a, b], floor=lambda at, reach: 0.0)
     def _foe_level(self, e): return self.levels[e.id]
     def _monster(self, i): return {900: "Goblin", 901: "Elemental", 902: "Weak Goblin"}[i]
     def _speaks_first(self, text): return True

@@ -96,26 +96,44 @@ class Watch:
             return path
         later = [p for p in points[bad[-1] + 1:] if p[0] > points[bad[-1]][0]]
         # Back on its way right behind the monster, or some way further. None if it goes to where the monster is
-        meets, best = [later[i] for i in sorted({0, min(5, len(later) - 1), min(12, len(later) - 1)})] if later else [], None
+        meets = [later[i] for i in sorted({0, min(5, len(later) - 1), min(12, len(later) - 1)})] if later else []
+        if not meets:
+            return None
+
+        def way(a, b):
+            """(yalms, corners) between two points, or None if it isn't clear."""
+            route = self.nav.walk(a, b)
+            if not route or distance(route[-1], b) > 4:
+                return None
+            long = sum(distance(p, q) for p, q in zip(route, route[1:]))
+            return (long, route) if long < 2.5 * meets[-1][0] + 40 and free(samples(route, 1000)) else None
+        ring = []
         for e, far in risks:
-            for more in (3, 12):
-                for k in range(12):
-                    angle = k * math.pi / 6
-                    via = (e.pos[0] + (far + more) * math.cos(angle), e.pos[1], e.pos[2] + (far + more) * math.sin(angle))
-                    if any(apart(o.pos, via) < f for o, f in risks):
-                        continue
-                    first = self.nav.walk(me.pos, via)
-                    if not first or apart(first[-1], via) > 4 or not free(samples(first, 1000)):
-                        continue
-                    for gone, corner, at in meets:
-                        second = self.nav.walk(first[-1], at)
-                        if not second or apart(second[-1], at) > 4:
-                            continue
-                        route = [*first, *second[1:]]
-                        long = sum(distance(a, b) for a, b in zip(route, route[1:]))
-                        more_than = long - gone
-                        if (best is None or more_than < best[0]) and long < 2.5 * gone + 40 and free(samples(second, 1000)):
-                            best = more_than, [*route[1:], *path[corner - 1:]]
+            for angle in (k * math.pi / 6 for k in range(12)):
+                for more in (3, 12):
+                    x, z = e.pos[0] + (far + more) * math.cos(angle), e.pos[2] + (far + more) * math.sin(angle)
+                    y = self.nav.floor((x, e.pos[1], z), 20)
+                    if y is not None and all(apart(o.pos, (x, y, z)) >= f for o, f in risks):
+                        ring.append((x, y, z))
+        ring = ring[:60]
+        there = {at: w for at in ring if (w := way(me.pos, at))}
+        best = None
+
+        def consider(gone, corner, *parts):
+            nonlocal best
+            longer = sum(long for long, _ in parts) - gone
+            if best is None or longer < best[0]:
+                best = longer, [q for _, route in parts for q in route[1:]] + list(path[corner - 1:])
+        for gone, corner, at in meets:
+            back = {r: w for r in ring if (w := way(r, at))}
+            for r in there.keys() & back.keys():
+                consider(gone, corner, there[r], back[r])
+            if best is None:            # in two bends
+                for a in sorted(there, key=lambda r: there[r][0])[:8]:
+                    for b in sorted(back, key=lambda r: back[r][0])[:8]:
+                        middle = way(a, b)
+                        if middle:
+                            consider(gone, corner, there[a], middle, back[b])
         return best and best[1]
 
     def _looks_ahead(self):

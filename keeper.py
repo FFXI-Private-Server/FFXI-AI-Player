@@ -78,6 +78,8 @@ def child(members, names, game):
     sys.stdout.flush()
 
 
+ALONE_FIRST = 600          # seconds a team is without its person before it restarts
+
 class Nursery:
     def __init__(self, config):
         self.stamp = newest_code()
@@ -270,7 +272,7 @@ class Keeper:
         self._note_stopped()
         if everyone:
             asyncio.get_running_loop().create_task(self._roll(list(chosen.values())))
-            return "Restarting everyone, twenty at a time. Teams with a person in their party follow when that person has left."
+            return "Restarting everyone, twenty at a time. Teams with a person in their party follow ten minutes after that person has left."
         for t in chosen.values():
             self._stop(t)
         return "Restarting " + ", ".join(n for t in chosen.values() for n in t.names) + ". Logging out takes half a minute."
@@ -284,8 +286,12 @@ class Keeper:
                 self._stop(t)
             await asyncio.sleep(45)
         self.waiting = waiting
+        seen = {id(t): time.time() for t in waiting}
         while self.waiting is waiting and waiting:      # until a newer `restart all`
-            for t in [t for t in waiting if not self._with_person(t)]:
+            now = time.time()
+            seen.update({id(t): now for t in waiting if self._with_person(t)})
+            # Someone who lost the connection comes back to the party: a restart right then would break it up
+            for t in [t for t in waiting if now - seen[id(t)] > ALONE_FIRST]:
                 waiting.remove(t)
                 self._stop(t)
             await asyncio.sleep(20)

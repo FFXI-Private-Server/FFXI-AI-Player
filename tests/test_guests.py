@@ -65,8 +65,8 @@ class Room(unittest.TestCase):
         for name, job in TEAM:
             self.assertEqual(makes_room(job, TEAM, "AIa"), name)
 
-    def test_the_same_job_leaves_even_if_there_is_room(self):
-        self.assertEqual(makes_room(3, TEAM[:5], "AIa"), "AIb")
+    def test_two_of_a_job_are_fine_if_there_is_room(self):
+        self.assertIsNone(makes_room(3, TEAM[:5], "AIa"))
 
     def test_other_jobs(self):
         self.assertEqual(makes_room(7, TEAM, "AIa"), "AIa")         # paladin for warrior
@@ -249,6 +249,56 @@ class Joining(unittest.TestCase):
             self.boss._ask_for_invites(self.now + later, [gone])
         self.assertEqual(sum("invite AIf again" in words for _, words in self.boss.said), 1)
         self.assertNotIn(0x06E, self.boss.sent)
+
+    def kicked(self, *who):
+        """Bob leads and takes these players out."""
+        self.with_bob()
+        self.party([1, 3, 4, 5, 6, 50], leads=50)
+        for p in self.players:
+            p.net, p.led_by = self.boss.net, None
+            p._notice_kick(self.now + 50)
+        self.party([n for n in (1, 3, 4, 5, 6, 50) if n not in who], leads=50)
+        out = [p for p in self.players if p.me.id in who]
+        for p in out:
+            p.me.party, p.me.party_others = {}, []
+        return out
+
+    def test_a_person_may_kick_and_invite_whom_they_like(self):
+        gone, = self.kicked(5)
+        gone._notice_kick(self.now + 51)
+        self.assertTrue(gone.free)
+        gone._notice_kick(self.now + 56)
+        self.assertTrue(gone.benched and not gone.team)
+        self.assertNotIn(gone, [p for p in self.boss.team if p.free])       # nobody waits for it or asks for it back
+        self.assertEqual(gone.said[-1][0], "Bob")
+        for later in range(57, 120):
+            gone._notice_kick(self.now + later)
+        self.assertEqual(len(gone.said), 1)
+        self.assertTrue(gone.benched)
+        self.assertTrue(gone._back_in("Bob"))                               # Bob changes their mind
+        self.assertTrue(gone.free and gone.team)
+
+    def test_kicked_players_come_back_when_the_person_has_left(self):
+        gone, = self.kicked(5)
+        gone._notice_kick(self.now + 51)
+        gone._notice_kick(self.now + 56)
+        self.boss._guest_left(self.now + 90, "Bob")
+        self.assertTrue(gone.free)
+
+    def test_the_person_kicks_everybody(self):
+        gone = self.kicked(1, 3, 4, 5, 6)
+        for later in range(51, 80):
+            for p in gone:
+                p._notice_kick(self.now + later)
+        self.assertFalse(self.crew.guests)
+        self.assertTrue(all(p.free for p in self.players))
+
+    def test_who_leaves_by_itself_was_not_kicked(self):
+        gone, = self.kicked(5)
+        gone.led_by = None                                                  # as `send` does
+        gone._notice_kick(self.now + 51)
+        gone._notice_kick(self.now + 60)
+        self.assertFalse(gone.benched)
 
     def test_the_leader_looks_up_where_the_person_is(self):
         looked, boss = [], self.boss

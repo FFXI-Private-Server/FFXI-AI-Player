@@ -192,6 +192,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         self.send(0x070 if over else 0x06F, bytes(4))
 
     def send(self, kind, body=b""):
+        if kind in (0x06F, 0x070):
+            self.led_by = None          # it leaves the party itself
         self.net.send(kind, body)
 
     def action(self, number, entity, *extra):
@@ -321,7 +323,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             # What was said in the last party stays there
             self.talk = deque((t for t in self.talk if t[2] != PARTY), maxlen=self.talk.maxlen)
             self._remember(f"joined {name}'s party")
-            if not friend:
+            if not friend and self._back_in(name):
+                log.info("back with the group")
+            elif not friend:
                 self.helping = {"name": name, "since": now, "joined": True, "alone": None}
                 self._question(now, PARTY, name, "(They just invited you to their party and you joined. Greet them.)")
         elif why == "too far":

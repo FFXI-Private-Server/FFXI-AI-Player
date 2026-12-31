@@ -21,7 +21,7 @@ from .brain import clean
 from .guests import BIG_GROUP
 from .intent import about_others
 from .names import PREFIX, mentions
-from .jobs import turn_of
+from .jobs import swaps_of, turn_of
 
 log = logging.getLogger("party")
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
@@ -70,6 +70,7 @@ class Crew:
         if len(players) > PARTY_SIZE:
             raise ValueError(f"A group can have {PARTY_SIZE} players at most, not {len(players)}: {', '.join(p.name for p in players)}")
         self.players, self.first_leader = players, first_leader
+        self.swaps = swaps_of(min(p.name for p in players)) if len(players) == PARTY_SIZE else {}
         self.captain = None             # who made a person the party's leader, and leads the AI players since
         self.trip = None                # the open question or shopping trip
         self.errand = None              # the trip of one player who went shopping alone
@@ -113,7 +114,7 @@ class Crew:
         """(which of the six jobs they are leveling, all of them done?). (None, False) until everyone's levels are known."""
         if not all(p.me and p.me.jobs_unlocked and p.c.get("job") for p in self.players):
             return None, False
-        return turn_of([(p.c["job"], p.me.jobs) for p in self.players], self.players[0].c["goal_level"])
+        return turn_of([(p.c["job"], p.me.jobs) for p in self.players], self.players[0].c["goal_level"], self.swaps)
 
     @property
     def leader(self):
@@ -142,6 +143,8 @@ class Partying:
     unpartied_since = apart_since = lone_since = None
     everyone = ()                       # all AI players, of every group
     leave_at = report = offer = far_since = None
+    led_by = None                       # the person who leads its party. Forgotten when it leaves by itself
+    kicked_since = None
 
     @property
     def online(self):
@@ -149,8 +152,8 @@ class Partying:
 
     @property
     def benched(self):
-        """It made room for a person."""
-        return self.name in [g["out"] for g in self.crew.guests.values()]
+        """It made room for a person, or they took it out of the party."""
+        return any(self.name == g["out"] or self.name in g.get("sent", ()) for g in self.crew.guests.values())
 
     @property
     def busy(self):
@@ -218,6 +221,7 @@ class Partying:
             self.leave_at = None
             if me.party_others:
                 self.send(0x06F, bytes(4))
+        self._notice_kick(now)
         people = [m for m in me.party_others if m.name and m.name not in self.c["ai_names"]]
         if self.helping and not self.leave_at:
             h = self.helping
@@ -262,6 +266,51 @@ class Partying:
             self.send(0x0DC, struct.pack("<B11xB3x", 1, 1 if seeking else 2))
             if seeking:
                 log.info("looking for a party")
+
+    def _notice_kick(self, now):
+        """A person who leads may take anyone out and invite whom they like. It plays by itself then, until they leave or want it back."""
+        me = self.me
+        for name, g in list(self.crew.guests.items()):
+            if self.name in g.get("sent", ()):
+                # With none of the group left in there, nobody else sees the person go
+                if any(p.free and g["id"] in p.me.party for p in self.crew.players):
+                    self.kicked_since = None
+                else:
+                    self.kicked_since = self.kicked_since or now
+                    if now - self.kicked_since > 15:
+                        self.kicked_since = None
+                        self._guest_left(now, name)
+                return
+        self.kicked_since = self.kicked_since if self.led_by and not me.party_others else None
+        if me.party_others:
+            boss = self._person_leading() if self.team else None
+            self.led_by = (boss, self.net) if boss else None
+        elif self.led_by:
+            boss, net = self.led_by
+            g = self._guest(boss)
+            if not g or net is not self.net:            # it was gone for a moment itself: the others ask for a new invite
+                self.led_by = self.kicked_since = None
+                return
+            self.kicked_since = self.kicked_since or now
+            if now - self.kicked_since > 4:
+                self.led_by = self.kicked_since = None
+                log.info("%s took it out of the party", boss)
+                g.setdefault("sent", set()).add(self.name)
+                if self.told_by:
+                    self.told_job = None
+                self.told_by, self.following, self.path, self.exit = None, None, [], None
+                self._tell(now, boss, "No hard feelings! Invite me again if you want me back.", ("invite",))
+
+    def _back_in(self, name):
+        """The person wants it in the party again, with its group. False if it wasn't theirs before."""
+        g = self.crew.guests.get(name)
+        if not g or not g["joined"] or self.helping:
+            return False
+        if g["out"] == self.name:
+            g["out"] = None
+        g.get("sent", set()).discard(self.name)
+        self.kicked_since = None
+        return True
 
     def _wait_for_person(self, now):
         """While waiting for the invite: stay near the person if they are around."""

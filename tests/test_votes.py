@@ -227,6 +227,52 @@ class JobRounds(unittest.TestCase):
             self.assertEqual({next_job(first, turn) for first in range(1, 7)}, set(range(1, 7)))
         self.assertEqual({next_job(3, turn) for turn in range(6)}, set(range(1, 7)))
 
+    def test_a_job_is_there_twice_at_most(self):
+        from aiplayer.jobs import round_job, swaps_of, turn_of
+        mixes = set()
+        for name in range(60):
+            swaps, players, twice = swaps_of(str(name)), {f: {} for f in range(1, 7)}, 0
+            for turn in range(6):
+                self.assertEqual(turn_of(list(players.items()), 25, swaps), (turn, False))
+                mix = [round_job(f, turn, jobs, 25, swaps) for f, jobs in players.items()]
+                self.assertTrue({1, 3} <= set(mix), mix)                    # a tank and a healer
+                self.assertLessEqual(max(map(mix.count, mix)), 2)
+                self.assertTrue(turn or len(set(mix)) == 6)                 # all different at first
+                twice += len(set(mix)) == 5
+                for level in (12, 25, 26):                                  # nobody changes their mind on the way
+                    for (f, jobs), job in zip(players.items(), mix):
+                        self.assertEqual(round_job(f, turn, jobs, 25, swaps), job)
+                        jobs[job] = level
+                mixes.add(tuple(mix))
+            self.assertEqual(twice, 4)
+            self.assertTrue(all(len(jobs) == 6 for jobs in players.values()))
+            self.assertEqual(turn_of(list(players.items()), 25, swaps), (0, True))
+        self.assertGreater(len(mixes), 20)
+
+    def test_a_round_that_has_begun_goes_on(self):
+        from aiplayer.jobs import next_job, round_job, swaps_of
+        swaps = swaps_of("x")
+        for first, (a, b) in swaps.items():
+            self.assertEqual(round_job(first, a, {next_job(first, a): 9}, 25, swaps), next_job(first, a))
+
+    def test_a_person_can_have_a_party_of_black_mages(self):
+        from types import SimpleNamespace as NS
+        from aiplayer.jobs import Jobs
+        went = []
+        crew = NS(company=True, moogle=None)
+        players = []
+        for n in range(3):
+            p = Jobs()
+            p.me = NS(job=1 + n, jobs={1: 20, 2: 20, 3: 20, 4: 30}, jobs_unlocked=0, pos=(0, 0, 0))
+            p.crew, p.helping, p.c, p.told_job, p.nav_zone, p.path = crew, None, {"goal_level": 25, "job": 1 + n}, 4, "here", []
+            p._find_moogle = lambda home=True: (0, dict(zone="town", tag=None, pos=(0, 0, 0)))
+            p._travel = lambda zone, p=p: went.append(p)
+            players.append(p)
+        for p in players:
+            p.team, p.leader, p._team = players, players[0], lambda: players
+            p._change_jobs(1)
+        self.assertEqual(went, players)
+
     def test_nobody_moves_on_alone(self):
         from aiplayer.jobs import turn_of
         self.assertEqual(turn_of([(1, {1: 25}), (2, {2: 24})], 25), (0, False))

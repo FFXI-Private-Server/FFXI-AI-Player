@@ -1,7 +1,8 @@
 """People who join an AI party.
 
 Someone with the looking-for-party flag up gets one party invite, from the nearest party. The AI player
-with the same job makes room and plays alone until they leave again. The person is made the party's leader. While they are in it there are no votes: what they say is done.
+with the same job makes room if the party is full, and plays alone until they leave again. The person is made the party's leader,
+and may have any mix of jobs: they can take players out and invite others. While they are in it there are no votes: what they say is done.
 """
 import logging
 import re
@@ -56,9 +57,12 @@ def calls_for(text):
 
 
 def makes_room(job, team, leader=None):
-    """Which of these [(name, job)] leaves for a person with this job: the same job, or the nearest thing to it. None if nobody has to."""
+    """Which of these [(name, job)] leaves for a person with this job: the same job, or the nearest thing to it.
+    None if there is room: two of a job are fine, and the person decides what the party is made of."""
+    if len(team) < PARTY_SIZE:
+        return None
     same = next((name for name, theirs in team if theirs == job), None)
-    if same or len(team) < PARTY_SIZE:
+    if same:
         return same
     alike = next((name for name, theirs in team if theirs == STANDS_IN.get(job)), None)
     return alike or next((name for name, _ in reversed(team) if name != leader), None)

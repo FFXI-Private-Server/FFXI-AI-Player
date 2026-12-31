@@ -15,7 +15,8 @@ where questions from people go first; each has its own personality, memory and c
 | Black Mage | [AI]Koko | [AI]Da | [AI]Kuku |
 
 The goal is level 25 for everyone (`goal_level` in `config.toml`). When a whole party is there, all six go home, change jobs together and start again from
-level 1, until everyone has all six starting jobs at 25. They always have six different jobs (`aiplayer/jobs.py`). Then the party does the support job quest
+level 1, until everyone has all six starting jobs at 25. They start with six different jobs; in later rounds one job
+may be there twice, never more, and there is always a warrior and a white mage (`aiplayer/jobs.py`). Then the party does the support job quest
 for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst), and goes on with its first jobs and a support job. Where each group lives and hunts is under `[[groups]]`.
 
 ## What they do
@@ -43,7 +44,7 @@ for everyone (Elder Memories in Selbina, or The Old Lady in Mhaura for Windurst)
   A character with the owner's name counts only if it is on `owner_account`. Even the owner gets no gil or items.
 - With a person in charge there is no vote: they go where they're told, fight, wait, shop or take a break until told otherwise (`aiplayer/company.py`). Asked about other jobs, they list what they have, and change to the one the person picks at the nearest Moogle.
 - Someone with the looking-for-party flag up (`/invite` in the game) gets one party invite from the nearest group, and a tell saying who they are
-  (`aiplayer/guests.py`). The AI player with the same job makes room and farms easy prey alone, near home, until they leave again. While a person is in the
+  (`aiplayer/guests.py`). If the party is full, the AI player with the same job makes room and farms easy prey alone, near home, until they leave again. While a person is in the
   party there are no votes: what they say is done. They still get no gil or items.
 - A person who was invited is made the party's leader as soon as they are in the same zone (the level sync is set first). The AI players follow them, and ask them to invite whoever drops out.
 - With a person in the party, the leader sets the level sync to them if any AI player's level is higher (from level 10, a server rule). If the person leads, it asks them to set it.

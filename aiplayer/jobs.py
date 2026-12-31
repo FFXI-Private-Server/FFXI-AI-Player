@@ -1,14 +1,16 @@
 """Which job each AI player is on.
 
 A party levels all six starting jobs one after another. When everyone is at the goal level, all of them
-move on to the next job together, so that six players always have six different jobs. Which round they
-are in follows from the levels the server reports, so nothing has to be remembered.
+move on to the next job together. They start with six different jobs; in later rounds one job may be there
+twice, never more, and there is always a warrior and a white mage. Which round they are in follows from
+the levels the server reports, so nothing has to be remembered.
 
-With a person it is different: they hear which jobs there are, and pick one.
+With a person it is different: they hear which jobs there are, and pick one. Then any mix is fine.
 
 Jobs are changed the way everyone does it: in the Mog House, or at the Nomad Moogle in some towns.
 """
 import logging
+import random
 import re
 import struct
 import time
@@ -20,6 +22,7 @@ log = logging.getLogger("jobs")
 PARTY = 4
 NAMES = "none warrior monk white-mage black-mage red-mage thief paladin dark-knight beastmaster bard ranger samurai ninja dragoon summoner blue-mage corsair puppetmaster dancer scholar".split()
 STARTING = range(1, 7)
+DAMAGE = {2, 4, 5, 6}                               # a party can do with two of one of these, and none of another
 SUPPORT = {1: 2, 2: 1, 3: 4, 4: 3, 5: 3, 6: 1}      # what goes well with each job
 MOG_EXIT = b"zmrq"
 CHANGE_JOB, ZONE_LINE = 0x100, 0x05E
@@ -38,8 +41,27 @@ NOT = re.compile(r"\b(don'?t|do not|never|not)\b", re.I)
 
 
 def next_job(first, turn):
-    """The job a player has in each round. Players who start on different jobs never end up on the same one."""
+    """The job a player has in each round, if nobody swaps. Players who start on different jobs never end up on the same one."""
     return (first - 1 + turn) % 6 + 1
+
+
+def swaps_of(name):
+    """What makes one party different from the next: {first job: (round, round)}, two players who take two of their jobs the
+    other way round. In those rounds one job is there twice. `name` is any word that stays the same for the party."""
+    able = [(first, a, b) for first in STARTING for a in range(1, 6) for b in range(a + 1, 6) if {next_job(first, a), next_job(first, b)} <= DAMAGE]
+    pairs = [(p, q) for p in able for q in able if p < q and p[0] != q[0] and not {*p[1:]} & {*q[1:]}]
+    return {first: (a, b) for first, a, b in random.Random(name).choice(pairs)}
+
+
+def round_job(first, turn, jobs, goal, swaps):
+    """The job of a player in this round, with the swap if there is one."""
+    pair = swaps.get(first, ())
+    if turn not in pair:
+        return next_job(first, turn)
+    early, late = (next_job(first, t) for t in pair)
+    if min(jobs.get(early, 1), goal) > min(jobs.get(late, 1), goal):
+        return next_job(first, turn)            # it has begun the usual way round
+    return late if turn == pair[0] else early
 
 
 def job_named(text):
@@ -70,10 +92,10 @@ def asks_jobs(text):
     return bool(ASKS.search(text) or LEVELS.search(text)) and not re.search(r"\bgood job\b", text, re.I)
 
 
-def turn_of(levels, goal):
+def turn_of(levels, goal, swaps={}):
     """(round, everything done?) for [(first job, {job: level})] of the whole party."""
     for turn in range(6):
-        if any(jobs.get(next_job(first, turn), 1) < goal for first, jobs in levels):
+        if any(jobs.get(round_job(first, turn, jobs, goal, swaps), 1) < goal for first, jobs in levels):
             return turn, False
     return 0, True
 
@@ -93,12 +115,13 @@ class Jobs:
         me = self.me
         if self.helping:
             return self.helping.get("job") or me.job
-        if self.told_job and me.jobs.get(self.told_job, 1) < self.c["goal_level"]:
+        company = self.team and self.crew.company
+        if self.told_job and (company or me.jobs.get(self.told_job, 1) < self.c["goal_level"]):
             return self.told_job
-        if self.team and self.crew.company:
+        if company:
             return me.job               # no new round while a person is with them
         turn = self.crew.turn[0] if self.team else None
-        return me.job if turn is None or not self.c.get("job") else next_job(self.c["job"], turn)
+        return me.job if turn is None or not self.c.get("job") else round_job(self.c["job"], turn, me.jobs, self.c["goal_level"], self.crew.swaps)
 
     def _planned_support(self):
         """Its support job, once it has done the quest for that."""
@@ -173,7 +196,8 @@ class Jobs:
             self.job_place, self.job_tries = None, 0
             return False
         shared = self.crew.moogle if self.team else None
-        if self.team and not shared and (self.leader is self or sum(p._job_due() for p in self._team()) > 1):
+        told = self.told_job and self.team and self.crew.company         # by a person: each goes by itself, however many they told
+        if self.team and not shared and not told and (self.leader is self or sum(p._job_due() for p in self._team()) > 1):
             return False                # the leader decides when they all go
         if not shared and not self.job_place:
             found = self._find_moogle(home=not self.helping)

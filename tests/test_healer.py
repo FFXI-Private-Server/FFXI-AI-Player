@@ -56,12 +56,12 @@ class Healing(unittest.TestCase):
     def test_wakes_and_cures_poison(self):
         p, them = healer()
         p.me.spells.add(14)
-        p.next_look, p.team, p.c["ai_names"] = 0, None, {"Eve"}
+        p.next_look, p.c["ai_names"] = 0, {"Eve"}
         p._look_after(10, 0.3)
         self.assertEqual(p.sent[0], (0x0B5, b"\0\0!pl look 50\0"))
         check_allowed(*p.sent[0], 1, heals=True)
         p.on_chat(10.5, 29, "", "[PL] 51 sleep")        # someone else
-        p.on_chat(10.5, 0, "Eve", "[PL] 50 poison")     # not the server
+        p.on_chat(10.5, 1, "Eve", "[PL] 50 poison")     # not the server
         self.assertEqual(p.ailments, {})
         p.on_chat(10.5, 29, "", "[PL] 50 sleep")
         p.on_chat(10.5, 29, "", "[PL] 50 poison")

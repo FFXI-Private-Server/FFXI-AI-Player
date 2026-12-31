@@ -1,4 +1,5 @@
 import struct
+import time
 import unittest
 from types import SimpleNamespace as NS
 
@@ -109,8 +110,40 @@ class Jobs(Teams):
         _, mage, _ = party(WAR, BLM, WHM)
         self.assertFalse(mage._may_nuke(T + 1, mage.target))
         self.assertTrue(mage._may_nuke(T + 5, mage.target))
-        mage.foe_on = {MOB: 2}
+        mage.foes, mage.foe_on = {MOB: time.monotonic()}, {MOB: 2}
         self.assertFalse(mage._may_nuke(T + 5, mage.target))
+
+    def test_a_chased_mage_stands_still_until_the_tank_has_it_back(self):
+        now = time.monotonic()
+        tank, mage, _ = party(WAR, BLM, WHM)
+        for p in (tank, mage):
+            p.foes, p.foe_on, p.fight_started, p.last_provoke = {MOB: now}, {MOB: 2}, now - 20, now - 99
+            p._look_at_magic = lambda now: None
+        mage._way_back = lambda spot, far: [(16.0, 0.0, 0.0)]
+        mage.me.spells = set()
+        for i in range(10):
+            mage._fight(now + i * 0.3, 0.3)
+        self.assertEqual(mage.me.pos, (1.5, 0.0, 0.0))          # didn't run
+        self.assertFalse(mage._may_nuke(now, mage.target))
+        self.assertIs(tank._to_provoke(tank.target, 1.5), tank.target)
+        tank._change_habit("save provoke", 1)
+        self.assertIs(tank._to_provoke(tank.target, 1.5), tank.target)
+        for p in (tank, mage):
+            p.foe_on = {MOB: 1}
+        self.assertIsNone(tank._to_provoke(tank.target, 1.5))   # it has it: keeps Provoke
+        mage.next_back = 0
+        for i in range(10):
+            mage._fight(now + 5 + i * 0.3, 0.3)
+        self.assertGreater(mage.me.pos[0], 5)                   # now it steps back
+        self.assertTrue(mage._may_nuke(now, mage.target))
+
+    def test_the_tank_takes_the_second_monster_off_the_healer(self):
+        now = time.monotonic()
+        tank, _, _ = party(WAR, BLM, WHM)
+        second = Entity(MOB + 1, 10)
+        second.pos = (6.0, 0.0, 0.0)
+        tank.me.entities[MOB + 1], tank.foes, tank.foe_on = second, {MOB: now, MOB + 1: now}, {MOB: 1, MOB + 1: 3}
+        self.assertIs(tank._to_provoke(tank.target, 1.5), second)
 
     def test_the_second_monster_is_put_to_sleep(self):
         _, mage, _ = party(WAR, BLM, WHM)

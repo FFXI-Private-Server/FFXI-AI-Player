@@ -948,7 +948,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             if me.status == ENGAGED:
                 self.action(0x04, me)
             return self._fight_over()
-        if back:
+        if back and self._chased():
+            self.backing, self.path = (), []        # running would drag it away from the tank: stands still until the tank has it back
+        elif back:
             # Out of the reach of what hits everyone around the monster, but near enough to cast at the ones who fight it
             if self.backing:
                 self.path = self.backing
@@ -966,8 +968,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         elif self._sneak(now, mob, away):
             self._walk(dt)
         self._face(mob.pos)
-        if me.job == 1 and me.level >= 5 and me.party_others and self._role() in ("tank", "puller") and me.status == ENGAGED and away < 14 and now - self.last_provoke > 31 and self._wants_to_provoke(mob):
-            self.action(0x09, mob, PROVOKE)
+        if me.job == 1 and me.level >= 5 and me.party_others and self._role() in ("tank", "puller") and me.status == ENGAGED and now - self.last_provoke > 31 and (angry := self._to_provoke(mob, away)):
+            self.action(0x09, angry, PROVOKE)
             self.last_provoke = now
         if not back and self._abilities(now, mob, away):
             return

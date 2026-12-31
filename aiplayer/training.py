@@ -8,6 +8,7 @@ in the player's .memory file, for each job. Getting better at it is noticed too.
 import logging
 import math
 import random
+import time
 from collections import Counter, deque
 
 from .nav import apart, distance
@@ -117,7 +118,7 @@ class Training:
         self.action(0x09, mob if name in ON_MONSTER else self.me, number)
         self.used = self.used | {name: now + again + 1}
         self.next_ability = now + BETWEEN
-        log.debug("using %s", name)
+        log.info("using %s", name)
         return True
 
     def _abilities(self, now, mob, away):
@@ -165,9 +166,23 @@ class Training:
         self.path = route[1:]
         return bool(self.path)
 
-    def _wants_to_provoke(self, mob):
-        """A tank that has learned it keeps Provoke for when the monster turns to someone else."""
-        return not self._habit("save provoke") or self.foe_on.get(mob.id) != self.me.id
+    def _chased(self):
+        """Is a monster after this player, while there is a tank here to take it back?"""
+        me = self.me
+        tank = self._roles()["tank"]
+        if tank in (None, self.name) or not any(m.name == tank for m, _ in self._company_here(30)):
+            return False
+        return any(self.foe_on.get(f.id) == me.id for f in self._foes(time.monotonic()))
+
+    def _to_provoke(self, mob, away):
+        """The monster to use Provoke on now, or None: first one that is after someone else in the party.
+        A tank that has learned it keeps Provoke for that."""
+        me = self.me
+        others = {m.id for m in me.party_others}
+        loose = [f for f in self._foes(time.monotonic()) if self.foe_on.get(f.id) in others and distance(f.pos, me.pos) < 14] if self._role() == "tank" else []
+        if loose:
+            return min(loose, key=lambda f: (f.id != mob.id, distance(f.pos, me.pos)))
+        return mob if away < 14 and not (self._habit("save provoke") and self.foe_on.get(mob.id) == me.id) else None
 
     # ---- spells ----
 
@@ -230,8 +245,8 @@ class Training:
         me = self.me
         if not me.party_others or not self._roles()["tank"] or self._roles()["tank"] == self.name:
             return True
-        if self.foe_on.get(mob.id) == me.id and mob.hpp > 35:
-            return False
+        if self._chased():
+            return False                # even a nearly beaten one: the next spell only makes it angrier
         return now - self.fight_started > self._habit("patience") and me.mpp > self._habit("save magic")
 
     # ---- looking back ----
@@ -240,7 +255,7 @@ class Training:
         """An AI player of its team did something that a good player wouldn't."""
         if self.team and len(self.team) > 1 and any(p.name == who for p in self.team):
             self.crew.slips.append((now, who, what))
-            log.debug("%s: %s", who, what)
+            log.info("noticed: %s, %s", who, what)
 
     def _hit_by(self, now, mob):
         """A monster goes for this player now. Is that how it should be?"""

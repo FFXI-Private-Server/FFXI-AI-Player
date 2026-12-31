@@ -182,6 +182,22 @@ class Joining(unittest.TestCase):
             p.me.party = {i: NS(id=i, name="Bob" if i == 50 else "", leader=i == leads, zone=zone if i == 50 else 0) for i in ids} if p.me.id in ids else {}
             p.me.party_others = [m for i, m in p.me.party.items() if i != p.me.id]
 
+    def test_back_in_a_persons_party_after_a_restart(self):
+        boss, cory = self.players[0], NS(id=90, name="Cory", leader=True, zone=100, job=1)
+        boss.me.party = {1: NS(id=1, name=TEAM[0][0], leader=False, zone=100, job=1), 90: cory}
+        boss.me.party_others = [cory]
+        boss._host(self.now)
+        self.assertTrue(self.crew.company)
+        self.assertEqual((self.crew.order["kind"], self.crew.order["who"]), ("follow", 90))
+        self.assertIn("Cory", boss.said[-1][1])
+        self.assertNotIn(0x06E, boss.sent)
+        said = len(boss.said)
+        boss._host(self.now + 1)
+        boss.me.party |= {i: NS(id=i, name=TEAM[i - 1][0], leader=False, zone=100, job=1) for i in range(2, 6)}
+        boss._host(self.now + 2)
+        self.assertEqual(self.crew.guests["Cory"]["out"], TEAM[5][0])       # no room for the sixth: it waits outside
+        self.assertEqual(len(boss.said), said)
+
     def test_the_whole_way(self):
         self.players[3].me.entities = {50: NS(pos=(3, 0, 0))}
         for p in self.players:

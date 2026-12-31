@@ -175,9 +175,16 @@ class Guests:
         crew = self.crew
         if not self.team or self.leader is not self:
             return
+        boss = next((m for m in self.me.party_others if m.leader and m.name == self._person_leading()), None)
+        if boss and boss.name not in crew.guests:
+            # It has just logged in, into a party that was there before
+            crew.guests[boss.name] = g = {"id": boss.id, "job": boss.job, "out": None, "since": now, "invite_at": now, "joined": True, "gone": None, "unasked": None, "led": True}
+            self._guest_joined(now, boss.name, g, back=True)
         for name, g in list(crew.guests.items()):
             here = g["id"] in self.me.party
             if g["joined"]:
+                if not g["out"] and len(self.me.party) >= PARTY_SIZE:
+                    g["out"] = next((p.name for p in crew.players if p.me and p.me.id not in self.me.party), None)
                 g["gone"] = None if here else g["gone"] or now
                 if g["gone"] and now - g["gone"] > 15:
                     self._guest_left(now, name)
@@ -403,7 +410,7 @@ class Guests:
         from .jobs import NAMES
         return NAMES[job].replace("-", " ") if 0 < job < len(NAMES) else "a new member"
 
-    def _guest_joined(self, now, name, g):
+    def _guest_joined(self, now, name, g, back=False):
         crew = self.crew
         g["joined"], g["gone"] = True, None
         # From here on they say what happens
@@ -416,6 +423,8 @@ class Guests:
             p.asked_to_vote = None
         log.info("%s joined the party", name)
         self._remember(f"{name} joined the party")
+        if back:
+            return self._say_to_party(now, f"You were all gone for a moment and are back in {name}'s party now. Tell {name} that you're back and follow them.", (name,), fallback=f"we're back {name}! lead the way", urgency=0)
         here = self._where()
         self._say_to_party(now, f"Welcome {name}! We're at {here} and coming to you. Where do you want to go?", (name, here), urgency=0)
         roles = self._roles()

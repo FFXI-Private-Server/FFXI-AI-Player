@@ -229,6 +229,7 @@ class Partying:
             self.leave_at = None
             if me.party_others:
                 self.send(0x06F, bytes(4))
+        self._back_with_boss(now)
         self._notice_kick(now)
         people = [m for m in me.party_others if m.name and m.name not in self.c["ai_names"]]
         if self.helping and not self.leave_at:
@@ -255,7 +256,7 @@ class Partying:
             elif now - h["since"] > WAIT_FOR_INVITE:
                 self._tell(now, h["name"], "I didn't get an invite, so I'm going back to my group. Tell me if you still want me to come.")
                 self.helping = self.following = None
-        if self.team and me.party_others and self.leader is not self and self.leader.me and self.leader.me.id not in me.party:
+        if self.team and me.party_others and not self._person_leading() and self.leader is not self and self.leader.me and self.leader.me.id not in me.party:
             # Two half parties: the smaller one breaks up, and the leader invites its members
             self.apart_since = self.apart_since or now
             if now - self.apart_since > 20:

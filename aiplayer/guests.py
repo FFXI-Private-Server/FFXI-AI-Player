@@ -134,6 +134,17 @@ class Guests:
         """The name of the person who leads this party, or None."""
         return next((m.name for m in self.me.party_others if m.leader and m.name and m.name not in self.c["ai_names"]), None)
 
+    def _back_with_boss(self, now):
+        """After a restart it can be in a person's party already. Whoever of the group notices first tells the others, and nobody goes looking for the rest."""
+        name = self._person_leading() if self.team and not self.helping else None
+        if not name or name in self.crew.guests:
+            return
+        boss = next(m for m in self.me.party_others if m.name == name)
+        away = [p.name for p in self.crew.players if p.me and p.me.id not in self.me.party]
+        out = away[0] if len(away) == 1 and len(self.me.party) >= PARTY_SIZE else None
+        self.crew.guests[name] = g = {"id": boss.id, "job": boss.job, "out": out, "since": now, "invite_at": now, "joined": True, "gone": None, "unasked": None, "led": True}
+        self._guest_joined(now, name, g, back=True)
+
     def _hand_over(self, now):
         """Makes the person it invited the party's leader, once: if they pass it on, that is what they want."""
         crew, me = self.crew, self.me
@@ -175,11 +186,6 @@ class Guests:
         crew = self.crew
         if not self.team or self.leader is not self:
             return
-        boss = next((m for m in self.me.party_others if m.leader and m.name == self._person_leading()), None)
-        if boss and boss.name not in crew.guests:
-            # It has just logged in, into a party that was there before
-            crew.guests[boss.name] = g = {"id": boss.id, "job": boss.job, "out": None, "since": now, "invite_at": now, "joined": True, "gone": None, "unasked": None, "led": True}
-            self._guest_joined(now, boss.name, g, back=True)
         for name, g in list(crew.guests.items()):
             here = g["id"] in self.me.party
             if g["joined"]:

@@ -149,7 +149,7 @@ class P(Partying, Guests, Boss):
     def __init__(self, id, name, job, seekers, whereabouts):
         self.name, self.sent, self.said, self.told_by = name, [], [], None
         self.brain = self.answers = None
-        self.me = NS(id=id, job=job, level=10, zone=100, party={}, party_others=[], event=None, entities={}, pos=(0, 0, 0))
+        self.me = NS(id=id, job=job, level=10, zone=100, party={}, party_others=[], event=None, entities={}, pos=(0, 0, 0), in_party=True, seeking=False, dead=False)
         self.net = NS(closed=False, entered=True)
         self.world = NS(slugs={100: "here"})
         self.c = {"ai_names": [n for n, _ in TEAM], "seekers": seekers, "whereabouts": whereabouts, "atlas": NS(apart=lambda a, b: 0), "goal_level": 25}
@@ -184,18 +184,24 @@ class Joining(unittest.TestCase):
 
     def test_back_in_a_persons_party_after_a_restart(self):
         boss, cory = self.players[0], NS(id=90, name="Cory", leader=True, zone=100, job=1)
-        boss.me.party = {1: NS(id=1, name=TEAM[0][0], leader=False, zone=100, job=1), 90: cory}
+        boss.me.party = {3: NS(id=3, name=TEAM[2][0], leader=False, zone=100, job=1), 90: cory}
         boss.me.party_others = [cory]
-        boss._host(self.now)
+        boss = self.players[2]                      # not the group's own leader, who is somewhere else
+        boss.me.party, boss.me.party_others = self.players[0].me.party, [cory]
+        self.players[0].me.party, self.players[0].me.party_others = {}, []
+        boss._keep_company(self.now)
+        self.assertIs(self.crew.leader, boss)
         self.assertTrue(self.crew.company)
         self.assertEqual((self.crew.order["kind"], self.crew.order["who"]), ("follow", 90))
         self.assertIn("Cory", boss.said[-1][1])
         self.assertNotIn(0x06E, boss.sent)
         said = len(boss.said)
         boss._host(self.now + 1)
-        boss.me.party |= {i: NS(id=i, name=TEAM[i - 1][0], leader=False, zone=100, job=1) for i in range(2, 6)}
+        boss.me.party |= {i: NS(id=i, name=TEAM[i - 1][0], leader=False, zone=100, job=1) for i in (2, 4, 5, 6)}
         boss._host(self.now + 2)
-        self.assertEqual(self.crew.guests["Cory"]["out"], TEAM[5][0])       # no room for the sixth: it waits outside
+        self.assertEqual(self.crew.guests["Cory"]["out"], TEAM[0][0])       # no room for the sixth: it waits outside
+        boss._keep_company(self.now + 60)
+        self.assertNotIn(0x06F, boss.sent)                                  # and nobody leaves to join it
         self.assertEqual(len(boss.said), said)
 
     def test_the_whole_way(self):

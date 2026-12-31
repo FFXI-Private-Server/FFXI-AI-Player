@@ -48,6 +48,8 @@ def samples(path, far):
 class Watch:
     """The part of Player that looks out for monsters that attack first."""
 
+    passed, warned_of, next_clear = {}, {}, 0.0      # its own from the first zone on
+
     next_watch = held_since = 0.0
 
     def _strong(self, mob, others=()):

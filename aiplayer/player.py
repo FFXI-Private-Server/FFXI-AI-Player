@@ -31,6 +31,7 @@ from .drops import Dropping
 from .orders import Orders
 from .roles import COME, Roles
 from .shopping import Shopping
+from .swap import PAUSE
 from .state import State
 from .seller import Seller, stock
 from .teleports import Teleports
@@ -77,6 +78,7 @@ FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{
 class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Fireworks, Boss, Relay, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
+    last_step = 0.0
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
 
     def __init__(self, config, tables, world, brain, shops):
@@ -144,30 +146,40 @@ class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, G
     def run(self, seconds=None):
         """Plays until told to stop. Returns when logged out or the connection is lost."""
         end = time.monotonic() + seconds if seconds else None
-        last = time.monotonic()
+        self.last_step = time.monotonic()
         while not self.net.closed:
-            now = time.monotonic()
-            self.net.receive()
-            try:
-                self.tick(now, min(now - last, 1.0))
-            except Exception:
-                # Drop what it was doing and carry on, unless it keeps happening
-                log.exception("something went wrong; starting over from here")
-                self.mishaps = [t for t in self.mishaps if now - t < 300] + [now]
-                if len(self.mishaps) > 5:
-                    raise
-                self.target, self.path, self.counter, self.shop_tries, self.gift = None, [], None, 0, None
-            last = now
-            self.net.flush()
-            if now - self.net.last_heard > 45:
-                raise ConnectionError("the game server stopped answering")
-            if (end and now > end) or self.stopping:
-                # Finish the fight first: being hit stops a log-out
-                self.leaving_since = self.leaving_since or now
-                if (not self.target and now - self.last_hit > 4) or now - self.leaving_since > 60:
-                    self.leaving_since = None
-                    return self.log_out()
+            with PAUSE:                     # new logic comes in between two steps, see swap.py
+                done = self._step_on(end)
+            if done:
+                return self.log_out()
             time.sleep(0.12 if self.net.busy else TICK)
+
+    def _step_on(self, end=None):
+        """One round of the game. True when it is time to log out."""
+        now = time.monotonic()
+        try:
+            self.net.receive()
+            self.tick(now, min(now - self.last_step, 1.0))
+        except OSError:
+            raise                           # the connection is gone
+        except Exception:
+            # Drop what it was doing and carry on, unless it keeps happening
+            log.exception("something went wrong; starting over from here")
+            self.mishaps = [t for t in self.mishaps if now - t < 300] + [now]
+            if len(self.mishaps) > 5:
+                raise
+            self.target, self.path, self.counter, self.shop_tries, self.gift = None, [], None, 0, None
+        self.last_step = now
+        self.net.flush()
+        if now - self.net.last_heard > 45:
+            raise ConnectionError("the game server stopped answering")
+        if (end and now > end) or self.stopping:
+            # Finish the fight first: being hit stops a log-out
+            self.leaving_since = self.leaving_since or now
+            if (not self.target and now - self.last_hit > 4) or now - self.leaving_since > 60:
+                self.leaving_since = None
+                return True
+        return False
 
     def log_out(self):
         log.info("logging out")

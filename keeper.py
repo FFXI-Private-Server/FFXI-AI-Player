@@ -4,6 +4,7 @@
     keeper.py run                  start everyone (what the service does)
     keeper.py status [NAME...]     who is playing, or how these are doing
     keeper.py restart NAME...      only these, with the newest code and settings; `restart all` does everyone, bit by bit
+    keeper.py refresh [NAME...]    new logic for everyone or these, while they play on: nobody logs out or leaves a party
     keeper.py stop NAME...         until `start NAME...`
 
 A nursery loads the game's data once and splits off a program per team, so that a thousand of them fit in memory.
@@ -22,11 +23,11 @@ import threading
 import time
 from pathlib import Path
 
-from aiplayer import run
+from aiplayer import run, swap
 from aiplayer.desk import Line
 
 HERE = Path(__file__).resolve().parent
-CONTROL, DESK, STOPPED = HERE / "data/keeper.sock", HERE / "data/desk.sock", HERE / "data/stopped.json"
+CONTROL, DESK, STOPPED, REFRESHED = HERE / "data/keeper.sock", HERE / "data/desk.sock", HERE / "data/stopped.json", HERE / "data/refreshed"
 FORMAT = dict(level=logging.INFO, format="%(asctime)s %(threadName)s: %(message)s", datefmt="%H:%M:%S")
 PACE = 1.5                  # seconds between two log-ins
 SPARE = 2500                # MB of memory to leave to the rest of this computer: below that, nobody new starts
@@ -72,6 +73,7 @@ def child(members, names, game):
 
     signal.signal(signal.SIGTERM, run.finisher(stop, players))
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGUSR1, lambda *_: threading.Thread(target=swap.refresh, args=(players, REFRESHED / f"{os.getpid()}.json"), name=members[0]["name"], daemon=True).start())
     players += run.team(members, names, game, Line(DESK, members[0].get("model")))
     if not stop.is_set():
         run.play_all(players, stop)
@@ -148,6 +150,7 @@ class Keeper:
         loop = asyncio.get_running_loop()
         for s in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(s, self.closing.set)
+        loop.add_signal_handler(signal.SIGUSR1, lambda: swap.refresh((), REFRESHED / f"{os.getpid()}.json"))
         self.desk = run.desk_for(self.config)
         await self.desk.serve(DESK)
         CONTROL.unlink(missing_ok=True)
@@ -352,6 +355,63 @@ def order(words):
         print(b"".join(iter(lambda: s.recv(65536), b"")).decode())
 
 
+# ---- new logic while they play ----
+
+def programs():
+    """{number: name} of the programs that can take on new logic, the keeper's own last. Others would end from the signal."""
+    found = {}
+    for path in Path("/proc").glob("[0-9]*"):
+        try:
+            words = (path / "cmdline").read_bytes().split(b"\0")
+            catches = int(next(line for line in (path / "status").read_text().splitlines() if line.startswith("SigCgt")).split()[1], 16)
+            if path.stat().st_uid == os.getuid() and str(HERE / "keeper.py").encode() in words and (b"nursery" in words or b"run" in words) and catches >> signal.SIGUSR1 - 1 & 1:
+                found[int(path.name)] = "the keeper" if b"run" in words else (path / "comm").read_text().strip()
+        except (OSError, StopIteration, ValueError):
+            pass
+    return dict(sorted(found.items(), key=lambda f: f[1] == "the keeper"))
+
+
+def ask_refresh(pids, whole=False):
+    """{number: how it went}. `whole`: waits until each has played with it for a while."""
+    REFRESHED.mkdir(exist_ok=True)
+    for pid in pids:
+        (REFRESHED / f"{pid}.json").unlink(missing_ok=True)
+        os.kill(pid, signal.SIGUSR1)
+    found, until = {}, time.monotonic() + (swap.WATCHED + 15 if whole else 15)
+    while len(found) < len(pids) and time.monotonic() < until:
+        time.sleep(0.2)
+        for pid in pids:
+            path = REFRESHED / f"{pid}.json"
+            if pid not in found and path.exists() and ((said := json.loads(path.read_text()))["done"] or not whole):
+                found[pid] = said
+    return {pid: found.get(pid, {"ok": False, "text": "no answer"}) for pid in pids}
+
+
+def refresh(names):
+    """One team that plays by itself goes first. Only if it does well, the others follow, and those who play with a person come last."""
+    config = run.read_config()
+    able, teams = programs(), run.teams(config)
+    keeper = Keeper.__new__(Keeper)
+    keeper.config = config
+    teams = {k: Team(m) for k, m in teams.items()}
+    keeper.teams = teams
+    chosen = keeper._find(names) if names else teams
+    playing = {pid: teams[k] for pid, k in able.items() if k in chosen}
+    alone = [pid for pid, t in playing.items() if not keeper._with_person(t)]
+    others = [pid for pid in playing if pid not in alone]
+    first = alone[:1] or [pid for pid, k in able.items() if k in teams and not keeper._with_person(teams[k])][:1]
+    if not playing:
+        sys.exit("None of them can do that yet: they need one restart with the code that knows how.")
+    for group, whole in ((first, True), ([p for p in alone if p not in first], True), (others, True), ([p for p, k in able.items() if k == "the keeper"] if not names else [], False)):
+        if not group:
+            continue
+        went = ask_refresh(group, whole)
+        bad = {pid: w for pid, w in went.items() if not w["ok"]}
+        print(f"{len(group) - len(bad)} of {len(group)} programs: " + "; ".join(sorted({w['text'] for w in went.values() if w["ok"]})))
+        if bad:
+            sys.exit("Stopped there:\n" + "\n".join(f"  {able[pid]}: {w['text']}" for pid, w in bad.items()))
+
+
 if __name__ == "__main__":
     words = sys.argv[1:]
     if words == ["run"]:
@@ -359,6 +419,8 @@ if __name__ == "__main__":
         asyncio.run(Keeper().run())
     elif words[:1] == ["nursery"]:
         nursery()
+    elif words[:1] == ["refresh"]:
+        refresh(words[1:])
     elif words and words[0] in ("status", "restart", "stop", "start") and (words[1:] or words[0] == "status"):
         order(words)
     else:

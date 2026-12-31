@@ -25,6 +25,7 @@ WEAPONS = {1: (3,), 2: (1,), 3: (11,), 4: (12,), 5: (3, 2), 6: (2,)}
 BAG_NEARLY_FULL, BAG = 26, 30
 GOODS_WORTH_A_TRIP, MAIL_WORTH_A_TRIP = 1500, 800
 BETWEEN_TRIPS = 30 * 60         # seconds
+BETWEEN_SALES, WORTH_SELLING = 5 * 60, 4         # with a nearly full bag; so many stacks a shop would buy
 VOTE_TIME = 90
 MAX_STOPS = 8
 WORTH_A_TRIP, WORTH_SAVING = 4, 8
@@ -149,7 +150,7 @@ class Shopping:
 
     def _loot(self):
         """Inventory slots to sell to a shop. What brings more on the auction house goes there."""
-        goods = self._goods()
+        goods = self._goods()[:self._can_list()]
         if len(goods) > 1 and self.me.gil < 15:
             goods.pop()                 # the cheapest one pays the auction house fees for the rest
         keep = self._keeping() | self._part_stacks() | {slot for _, slot, _, _ in goods}
@@ -269,6 +270,8 @@ class Shopping:
         crew, names, sold = self.crew, self.shops["names"], self.shops["sold"]
         worth = {item: w for w, item, _ in self._wants()}
         now = time.monotonic()
+        if now > crew.next_sale and len(self.me.items) >= BAG_NEARLY_FULL and len(self._loot()) >= WORTH_SELLING:
+            return "My bag is nearly full. Can we go to town so I can sell some of this?", None, ("bag", "town")
         if now > crew.next_trip:
             mine = [i for i in self._team_plan().get(self.name, []) if worth.get(i, 0) >= WORTH_A_TRIP]
             if mine and (not crew.goal or (self.name, mine[0]) == crew.goal):
@@ -282,8 +285,6 @@ class Shopping:
                 return f"I have things to sell on the auction house, worth about {self._goods_worth()} gil. Trip to town?", None, ("auction",)
             if self.leader is self and self._needs_signet() and self.me.level >= 3:
                 return "Our Signet has worn off, so we get no crystals. Can we stop by the city guard in town?", None, ("Signet",)
-            if len(self.me.items) >= BAG_NEARLY_FULL and self._loot():
-                return "My bag is nearly full. Can we go to town so I can sell some of this?", None, ("bag", "town")
         if not crew.goal and now > crew.next_saving:
             together = sum(p._purse() for p in self._team())
             dear = [(sold[i], i) for i, w in worth.items() if w >= WORTH_SAVING and together < sold[i] <= MOST_TO_SAVE]
@@ -454,7 +455,7 @@ class Shopping:
                 if trip.save_for:
                     self.crew.next_saving = now + 20 * 60
                 else:
-                    self.crew.next_trip = now + 10 * 60
+                    self.crew.next_trip = self.crew.next_sale = now + 10 * 60
                 return False
             if trip.save_for:
                 self.crew.goal, self.crew.trip = trip.save_for, None
@@ -476,7 +477,7 @@ class Shopping:
             if not trip.stop:
                 self._say_to_party(now, "That's all the shopping. Back to leveling.")
                 log.info("the trip is over after %d shops", len(trip.visited))
-                self.crew.trip, self.crew.next_trip = None, now + BETWEEN_TRIPS
+                self.crew.trip, self.crew.next_trip, self.crew.next_sale = None, now + BETWEEN_TRIPS, now + BETWEEN_SALES
                 return False
             log.info("next shop: %s", trip.stop["name"])
         if self.nav_zone != trip.stop["zone"]:
@@ -506,7 +507,9 @@ class Shopping:
         team = self._team()
         trip.plan = self._team_plan()
         lists = list(trip.plan.values())
-        selling = not trip.visited and any(p._loot() for p in team)
+        # One shop to sell the loot, also after the auction house: that takes only a part of it
+        real = {s["key"] for s in self.shops["shops"] if not s.get("kind")}
+        selling = not real & set(trip.visited) and any(p._loot() for p in team)
         scored = []
         for s in self.shops["shops"]:
             if s["key"] in trip.visited:

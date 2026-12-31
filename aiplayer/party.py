@@ -88,7 +88,7 @@ class Crew:
         self.moogle, self.moogle_since = None, 0.0   # where they all go to change jobs, see jobs.py
         self.order = None               # {"kind", "zone", "until"}: what a person talked them into
         self.wins, self.waiting_since = 0, None
-        self.next_trip = self.next_saving = self.next_chat = self.next_reaction = 0.0
+        self.next_sale = self.next_trip = self.next_saving = self.next_chat = self.next_reaction = 0.0
         self.offered = {}               # people who were offered help -> when
         self.asking = {}                # people who were asked to join and haven't answered -> when
         self.guests = {}                # people in the party, or about to be: name -> see guests.py

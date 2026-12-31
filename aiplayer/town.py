@@ -76,6 +76,12 @@ class Town:
                 found.append((price, slot, item, whole))
         return sorted(found, reverse=True)
 
+    def _can_list(self):
+        """How many of its goods it keeps for the auction house. With a nearly full bag only what it can put up now: a shop gets the rest."""
+        if len(self.me.items) < NEARLY_FULL:
+            return MOST_LISTED
+        return max(0, MOST_LISTED - sum(time.time() - s["at"] < 24 * 3600 for s in self.memory.get("sales", [])))
+
     def _goods_worth(self):
         return sum(g[0] for g in self._goods()[:MOST_LISTED])
 

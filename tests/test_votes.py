@@ -140,6 +140,32 @@ class Stacks(unittest.TestCase):
         self.assertEqual(self.goods(50, 12, 5)[0], [(900, True), (75, False)])
 
 
+class SellingLoot(unittest.TestCase):
+    def player(self, bag, sales=0):
+        from aiplayer.town import Town
+        p = type("P", (Shopping, Town), {"_keeping": lambda self: set(), "_wants": lambda self: [], "_team": lambda self: [self], "_team_plan": lambda self: {}, "_waiting_gil": lambda self: 0, "_needs_signet": lambda self: False, "leader": None})()
+        p.name, p.memory = "a", {"sales": [{"at": time.time(), "price": 1}] * sales}
+        p.shops = dict(auction={1: (500, 0)}, stack={}, sell={1: 20, 2: 10}, names={}, sold={}, counters=[], shops=[{"key": "bids", "kind": "auction", "zone": None, "stock": {}}, {"key": "smith", "zone": "town", "pos": (1, 0, 0), "stock": {}}])
+        p.me = type("M", (), dict(gil=500, pos=(0, 0, 0), items=dict(enumerate(bag, 1)), counts={}))()
+        p.nav_zone, p.crew = "town", type("C", (), dict(next_sale=0, next_trip=9e9, next_saving=9e9, goal=None))()
+        return p
+
+    def test_a_shop_after_the_auction_house(self):
+        p, trip = self.player([1, 2]), type("T", (), dict(visited=["auction"], plan={}))()
+        self.assertEqual(p._next_shop(trip)["key"], "smith")
+        trip.visited.append("smith")
+        self.assertIsNone(p._next_shop(trip))           # one is enough
+
+    def test_a_full_bag_goes_to_the_shop(self):
+        self.assertEqual(len(self.player([1] * 10)._loot()), 3)          # seven are for the auction house
+        self.assertEqual(len(self.player([1] * 28)._loot()), 21)
+        self.assertEqual(len(self.player([1] * 28, sales=7)._loot()), 28)
+
+    def test_wants_to_sell_when_the_bag_fills_up(self):
+        self.assertIn("bag", self.player([2] * 27)._need()[0])
+        self.assertIsNone(self.player([2] * 20)._need())
+
+
 class ShoppingAlone(unittest.TestCase):
     WAR, MNK, WHM, BLM, RDM, THF = (1, ()), (2, ()), (3, {1}), (4, {159}), (5, {23}), (6, ())
 

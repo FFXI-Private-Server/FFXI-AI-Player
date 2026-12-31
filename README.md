@@ -83,6 +83,7 @@ DB_ROOT_PASSWORD=... .venv/bin/python setup.py       # accounts, characters and 
 DB_ROOT_PASSWORD=... .venv/bin/python catalogue.py   # again after changing shop prices or items
 .venv/bin/python camps.py                         # again after changing monsters: where they can hunt, into camps.json
 .venv/bin/python keeper.py run                    # everyone, each team in a program of its own (this is what aiplayers.service does)
+.venv/bin/python keeper.py refresh                # new logic for everyone while they play on, nobody logs out (or: refresh Hugo)
 .venv/bin/python keeper.py status Hugo            # also: restart Hugo, stop Hugo, start Hugo, restart all
 .venv/bin/python main.py '[AI]Bert' --minutes 10  # try something out in one program; stop that player in the keeper first
 .venv/bin/python -m unittest discover -t . tests
@@ -111,6 +112,10 @@ From level 10, players in a town teleport to an outpost, Selbina or Mhaura when 
 They never do so while a person of their party is in the same zone.
 
 `keeper.py restart all` leaves teams with a person in their party alone until that person has left: a restart throws them out, and only the person could invite them again.
+
+`keeper.py refresh` needs no restart (`aiplayer/swap.py`): each program loads the changed files on the side, holds its players still for a moment and replaces the functions of the live classes.
+One team without a person goes first, teams with a person last. Files that don't load change nothing, and if the players stumble within ten seconds the old logic comes back.
+It can't change the loop in `Player.run` or what a login sets up, so a new attribute needs a default in its class. The keeper's own part (`keeper.py`) still needs a restart of the service.
 
 ## Training
 

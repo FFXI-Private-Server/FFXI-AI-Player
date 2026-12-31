@@ -16,6 +16,7 @@ from .crypto import Tables
 from .desk import Desk, Line
 from .grounds import Grounds
 from .guests import Seekers
+from .library import Library
 from .nav import borrow
 from .net import LoginError
 from .party import Crew
@@ -58,7 +59,8 @@ def teams(config):
 def desk_for(config):
     atlas = Atlas(config["server_dir"])
     grounds = Grounds(json.loads((HERE / "camps.json").read_text()), {z: n for n, z in atlas.slugs.items()})
-    return Desk(Brain(config["ollama_url"], config["model"]), Whereabouts(config.get("db_user"), config.get("db_password"), config.get("db_host", "127.0.0.1")), grounds, atlas.cities)
+    library = Library(config["website"], Path(config["data_dir"]) / "library.json") if config.get("website") else None
+    return Desk(Brain(config["ollama_url"], config["model"], config.get("model_thinks", False)), Whereabouts(config.get("db_user"), config.get("db_password"), config.get("db_host", "127.0.0.1")), grounds, atlas.cities, library)
 
 
 class Game:

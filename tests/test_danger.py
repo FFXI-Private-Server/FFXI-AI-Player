@@ -127,6 +127,7 @@ class Attacked(unittest.TestCase):
         self.assertFalse(a._boss_answers(116, "Kbtaru", "nice grub"))
         self.assertTrue(a._boss_answers(116, "Kbtaru", "no"))
         self.assertGreater(b.stand_until, 116)
+        self.assertEqual((len(a.said), a.flight), (2, None))        # it grumbles, and stays
         a.asked_boss = {}
         for p in (a, b):
             p.stand_until = p.next_look = 0

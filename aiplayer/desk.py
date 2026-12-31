@@ -23,7 +23,8 @@ LINE = 1 << 20
 
 
 class Desk:
-    def __init__(self, brain, whereabouts, grounds=None, cities=()):
+    def __init__(self, brain, whereabouts, grounds=None, cities=(), library=None):
+        self.library = library
         self.ward = Ward(cities)
         self.grounds = grounds or Grounds({}, {})
         self.brain, self.whereabouts = brain, whereabouts
@@ -40,6 +41,8 @@ class Desk:
         path.chmod(0o600)
         self._later(self._think())
         self._later(self._count_people())
+        if self.library:
+            self._later(asyncio.to_thread(self.library.learn_names))
         return server
 
     async def _count_people(self):
@@ -163,6 +166,11 @@ class Desk:
     async def _patient(self, m, writer):
         wanting = await self._look({"what": "wanting"}, writer)
         return self.ward.patient(time.monotonic(), m["name"], wanting)
+
+    # ---- the website ----
+
+    async def _lookup(self, m, writer):
+        return await asyncio.wait_for(asyncio.to_thread(self.library.answer, m["text"]), 8) if self.library else None
 
     # ---- the database ----
 

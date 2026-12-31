@@ -141,6 +141,7 @@ class Danger:
         def stand(now):
             for p in self._fellows():
                 p.stand_until = now + 120
+            self._say_to_party(now, f"You wanted to run from the {names}, but the leader said no. You stay and fight. Grumble about it for a moment, playfully, like a friend.", (), fallback="ok ok, staying. if we die its on you lol", urgency=0)
         self._ask_boss(now, "running", 90, f"the {names} may be too strong for you all. Should you run, or keep fighting?", (), f"that {names} is tough. run or keep fighting?", run, stand)
 
     def _way_to_run(self, foes):

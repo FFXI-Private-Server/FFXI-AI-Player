@@ -6,6 +6,7 @@ comment = "AI player (run by the server). I can chat and join parties, but I can
 # most_playing = 250     # to start with fewer than there are
 db_host = "127.0.0.1"          # where the game database is
 
+website = "https://ffxi.online"      # looks up items, prices and monsters here when people ask. Leave it out to go without
 ollama_url = "http://127.0.0.1:11434"
 model = "llama3.1:latest"
 

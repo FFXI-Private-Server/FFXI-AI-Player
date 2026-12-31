@@ -560,6 +560,18 @@ class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, G
             return f"the plan is to hunt in {self.world.title(spot['zone'])} for a while and get above level {level}, then see where there is room"
         return "the hunting grounds are full, so you are taking it easy in town until a place comes free"
 
+    def _around_here(self):
+        """The monsters in sight, nearest first, with what kind they are: "Clipper (a kind of crab)"."""
+        names = self.world.monsters(self.nav_zone) if self.nav_zone else {}
+        if not names:
+            return ""
+        kinds, seen = self.world.kinds(self.nav_zone), {}
+        for e in sorted((e for e in self.me.entities.values() if not e.player and e.hpp > 0 and e.id in names), key=lambda e: distance(e.pos, self.me.pos)):
+            if distance(e.pos, self.me.pos) < 50:
+                kind = kinds.get(e.id, "").split(" ")[0]
+                seen.setdefault(names[e.id] + (f" (a kind of {kind})" if kind and kind not in names[e.id].lower() else ""), 0)
+        return ", ".join(list(seen)[:6])
+
     def _persona(self, to_party=False, about="", looked_up=None):
         """What the model is told. Facts about other characters are only there for talk among the AI players."""
         me = self.me
@@ -570,6 +582,9 @@ class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, G
             doing = f"on a shopping trip{' with the party' if self.grouped else ''}, heading to {trip.stop['name']}, because {trip.asker} said \"{trip.reason}\""
         facts = [f"level {me.level} {JOBS[me.job] if me.job < len(JOBS) else 'adventurer'}, at {self._where()}",
                  f"health {me.hpp}%", f"right now: {self._way_to_person() or doing}"]
+        around = self._around_here()
+        if around:
+            facts.append(f"monsters you can see around you: {around}")
         if me.exp_next:
             facts.append(f"{me.exp} of {me.exp_next} experience to the next level")
         if others:
@@ -1288,7 +1303,7 @@ class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, G
             return self._around_camp()
         self._wander(40 if doing == "nm" else 70)
 
-    def _pick_prey(self, now, names, farming=False, doing=None, top=99):
+    def _pick_prey(self, now, names, farming=False, doing=None, top=99, asked=False):
         """The monster to fight next, or None. Checks the nearest ones first, which takes a moment: then busy_until is set."""
         me = self.me
         mine = {me.id} | set(me.party)
@@ -1318,6 +1333,8 @@ class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, G
             hardest = EVEN_MATCH if me.level <= 6 or me.party_others else EVEN_MATCH - 1
             if self.team and len(me.party) >= 5 and self.crew.wins >= 0:
                 hardest = VERY_TOUGH if self.crew.wins > 8 else TOUGH
+            if asked:
+                hardest = VERY_TOUGH            # a person chose this kind
             if self.benched:
                 hardest = EVEN_MATCH - 2        # nobody there to heal it: easy prey only
             easiest = TOO_WEAK if farming or doing in ("nm", "mission") else TOO_WEAK + 1  # easy prey still pays

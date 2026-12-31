@@ -46,7 +46,7 @@ class Words(unittest.TestCase):
             "sha you pull": ("give", "puller", AI[3]), "Nara tank please": ("give", "tank", AI[0]),
             "stop pulling": "stop", "dont pull": "stop", "hold pulls": "stop",
             "start pulling": ("pull", None), "pull": ("pull", None), "can someone pull": ("pull", None), "lets pull": ("pull", None), "ready": ("pull", None), "ok im ready": ("pull", None),
-            "pull a yag": ("pull", "yag"), "pull that dirt eater please": ("pull", "dirt eater"), "pull more": ("pull", None),
+            "pull a yag": ("pull", "yag"), "pull that dirt eater please": ("pull", "dirt eater"), "pull more": ("pull", None), "pull crabs and pugils": ("pull", "crabs and pugils"), "pull the crabs, worms or bats please": ("pull", "crabs and worms and bats"), "pull a crab and then rest": ("pull", "crab"),
             "who pulls": "who", "who is pulling?": "who", "whos the tank": "who", "ill heal": ("take", "healer"),
         }.items():
             self.assertEqual(order_of(text, AI), meant, text)
@@ -65,6 +65,10 @@ class Words(unittest.TestCase):
         self.assertEqual(set(matching(here, "yags")), {1, 4})
         self.assertEqual(set(matching(here, "dirt eater")), {2})
         self.assertEqual(matching(here, "crab"), {})
+        qufim = {1: "Clipper", 2: "Greater Pugil", 3: "Land Worm", 4: "Seeker Bats", 5: "Acrophies", 6: "Giant Ranger"}
+        kinds = {1: "crab", 2: "pugil", 3: "worm", 4: "bat flock", 5: "leech", 6: "gigas"}
+        for said, meant in {"crabs": {1}, "crabs and pugils": {1, 2}, "clippers, greater pugils": {1, 2}, "crabs/bats": {1, 4}, "leeches": {5}, "giants": {6}, "fish": {2}, "sheep": set()}.items():
+            self.assertEqual(set(matching(qufim, said, kinds)), meant, said)
 
     def test_other_talk(self):
         for text in ("are you ready?", "not ready", "popo heal me", "nice weather", "lets go to giddeus", "i am low on mp", "what is a tank"):
@@ -80,7 +84,7 @@ class P(Roles):
         self.last_provoke = self.last_cast = self.casting_until = self.busy_until = 0.0
         self.c, self.shops, self.talking_to = {"ai_names": AI}, {"spells": {}}, {}
         self.nav = NS(walk=lambda a, b: [a, b])
-        self.world = NS(hunters=lambda z: {}, monsters=lambda z: {900: "Bee"}, title=str.title)
+        self.world = NS(hunters=lambda z: {}, monsters=lambda z: {900: "Bee"}, kinds=lambda z: {900: "bee"}, title=str.title)
         self.acted, self.sent, self.outbox = [], [], []
     def _alone(self): return False
     def _monster(self, id): return "Bee"
@@ -90,7 +94,7 @@ class P(Roles):
     def _say_to_party(self, *a, **k): pass
     def _tell(self, now, who, words, *a): self.said.append(words)
     def _speaks_first(self, text): return self.name == AI[0]
-    def _pick_prey(self, now, names, top=99, **k): self.top = top; return self.me.entities[900]
+    def _pick_prey(self, now, names, top=99, asked=False, **k): self.top, self.asked, self.names = top, asked, names; return self.me.entities[900]
     def _engage(self, now, mob, why): self.target = mob
     def _go(self, spot): self.path = [spot]; return True
     def send(self, kind, body=b""): self.sent.append(kind)
@@ -180,6 +184,64 @@ class Camp(unittest.TestCase):
         self.assertIsNone(self.players[0].camp)
 
 
+class Kinds(unittest.TestCase):
+    """What Cory said in Qufim on December 31."""
+
+    def setUp(self):
+        self.players, self.mob = party()
+        self.now = time.monotonic()
+        names, kinds = {900: "Clipper", 901: "Greater Pugil", 902: "Land Worm"}, {900: "crab", 901: "pugil", 902: "worm"}
+        for p in self.players:
+            p.world = NS(hunters=lambda z: {}, monsters=lambda z: names, kinds=lambda z: kinds, title=str.title)
+            p.helping, p.bound, p.following = {"name": "Kbtaru"}, None, 50
+            p._new_task = lambda kind: None
+
+    def hear(self, text, done=True):
+        for p in self.players:
+            self.assertEqual(p._hears_roles(self.now, 4, "Kbtaru", text), done, text)
+
+    def test_only_what_was_asked_for_until_told_otherwise(self):
+        thief = self.players[4]
+        thief.skip = {900: self.now + 600}
+        self.hear("pull crabs and pugils")
+        self.assertIn("pulls crabs and pugils", self.players[0].said[-1])
+        self.assertTrue(thief._pull_for_person(self.now + 1))
+        self.assertEqual((set(thief.names), thief.top, thief.asked, thief.skip), ({900, 901}, 11, True, {}))
+        thief.pull = None
+        self.hear("ready")
+        self.assertEqual(thief.wanted, "crabs and pugils")
+        self.hear("pull anything")
+        self.assertIsNone(thief.wanted)
+
+    def test_a_list_is_enough(self):
+        for text in ("clippers and greater pugils", f"{AI[4]} clippers and greater pugils", "sorry clippers", "only crabs please"):
+            self.players[4].wanted = None
+            self.hear(text)
+            self.assertTrue(self.players[4].wanted, text)
+        for text in ("clipper", "clippers are crabs?", "thanks", "nice crabs lol", "never mind"):
+            self.hear(text, False)
+
+    def test_the_next_puller_knows_too(self):
+        self.hear("pull crabs")
+        self.hear("sha you pull")
+        self.assertEqual(self.players[3].wanted, "crabs")
+
+    def test_waits_when_there_is_none(self):
+        thief = self.players[4]
+        thief._pick_prey = lambda *a, **k: None
+        self.hear("pull pugils")
+        for i in range(1, 60):
+            self.assertFalse(thief._pull_for_person(self.now + i))
+        self.assertEqual([line[3][:36] for line in thief.outbox], ["no pugils close enough right now. i'"])
+        self.assertEqual(thief.wanted, "pugils")
+
+    def test_a_person_pulls_and_tanks(self):
+        self.hear("never mind ill pull")
+        self.hear("and ill tank")
+        self.assertEqual((self.players[0]._roles()["puller"], self.players[0]._roles()["tank"]), ("Kbtaru", "Kbtaru"))
+        self.hear("clippers and greater pugils", False)
+
+
 class Pulling(unittest.TestCase):
     def setUp(self):
         self.players, self.mob = party()
@@ -265,8 +327,8 @@ class Pulling(unittest.TestCase):
         self.waits(self.thief, 1)
         self.thief._pick_prey = lambda now, names, **k: self.mob if names else None
         self.thief._hears_roles(self.now, 4, "Kbtaru", "pull a crab")
-        self.assertFalse(self.waits(self.thief, 0.5))
-        self.assertTrue(self.waits(self.thief, 1))      # something else then
+        self.assertTrue(self.waits(self.thief, 1))      # none live in this area: something else then
+        self.assertIsNone(self.thief.wanted)
 
     def test_resting(self):
         self.players[0].crew.order = {"kind": "rest", "who": 50, "until": self.now + 99, "zone": None}

@@ -195,6 +195,23 @@ class World:
             found[int(entity)] = name.replace("_", " ")
         return found
 
+    @functools.cached_property
+    def _families(self):
+        """{species: its family}"""
+        groups = yaml.load((self.dir / "data/ecosystems.yaml").read_text(), Loader)["ecosystems"]
+        return {species: family for group in groups.values() for family, about in ((group or {}).get("families") or {}).items() for species in (about or {}).get("species") or {}}
+
+    @functools.lru_cache(maxsize=None)
+    def kinds(self, slug):
+        """{entity id: what kind of monster it is, like "crab" for a Clipper}"""
+        path = self.dir / f"data/zones/{slug}/mobs.yaml"
+        if not path.exists():
+            return {}
+        data = yaml.load(path.read_text(), Loader)
+        species = {name: (template or {}).get("species") or "" for name, template in (data.get("templates") or {}).items()}
+        words = {s: " ".join(dict.fromkeys(f"{self._families.get(s, '')} {s}".replace("_", " ").split())) for s in set(species.values())}
+        return {int(k): words.get(species.get(s.get("template")), "") for k, s in (data.get("spawns") or {}).items()}
+
     @functools.lru_cache(maxsize=None)
     def _drops(self, slug):
         path = self.dir / f"data/zones/{slug}/mobs.yaml"

@@ -150,3 +150,33 @@ class Places(unittest.TestCase):
         for level, zones in ((4, ["field"]), (5, ["field", "tomb"])):
             p._team_level = lambda: level
             self.assertEqual([z for _, z in p._zones_near()], zones)
+
+
+class MakesRoom(unittest.TestCase):
+    """Who made room for a person hunts alone at a place of its own, instead of standing where it was."""
+
+    def player(self, benched):
+        from types import SimpleNamespace as NS
+        from aiplayer.hunting import Hunting
+
+        class One(Hunting):
+            pass
+        p, asked = One(), []
+        p.name, p.benched, p.helping, p.stopping, p.nav_zone, p.team, p.answers = "Kuku", benched, None, False, "tahrongi_canyon", [], None
+        p.me = NS(dead=False, zone=117, level=17)
+        p.crew = NS(guests={"Alice": {"joined": True, "out": "Kuku"}}, leader=p, players=[p], order=None, activity=None)
+        p._doing = lambda: None
+        p.brain = NS(tell=lambda *a, **k: None, request=lambda *a, **k: asked.append(k["name"]))
+        return p, asked
+
+    def test_asks_for_a_place_while_the_person_plays_with_its_group(self):
+        p, asked = self.player(True)
+        p._keep_spot(100.0)
+        self.assertEqual(asked, ["Kuku alone"])
+        p._got_spot(100.0, None)
+        self.assertTrue(p.heard)
+
+    def test_the_group_itself_asks_for_none(self):
+        p, asked = self.player(False)
+        p._keep_spot(100.0)
+        self.assertEqual(asked, [])

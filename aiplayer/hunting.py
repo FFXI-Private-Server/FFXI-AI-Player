@@ -19,6 +19,8 @@ class Hunting:
     lost = 0                    # so often it couldn't get to its camp
 
     def _with_people(self):
+        if self.benched:
+            return False            # its group plays with the person. It hunts alone, at a place of its own
         return bool(self.helping) or any(g["joined"] for g in self.crew.guests.values())
 
     def _spot_name(self):

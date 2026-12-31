@@ -22,6 +22,7 @@ from .net import TRADE_CANCEL, Connection, Lobby
 from .peers import Peers
 from .party import NEEDS_PARTY, PARTY_SIZE, answer_invite, Crew, Partying
 from .boss import Boss
+from .fireworks import Fireworks
 from .relay import Relay
 from .company import BRING, Company
 from .danger import BREATHER, Danger
@@ -70,7 +71,7 @@ JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
 
-class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Boss, Relay, Banter):
+class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Fireworks, Boss, Relay, Banter):
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
     chasing, next_map = None, 0.0       # where the one it follows was when it set out
@@ -294,6 +295,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             log.info("gained %d experience", gained)
         elif number == LEVEL_UP and me.id in (actor, target):
             self.counts["levels"] += 1
+            self._new_level(now)
             self.send(0x061, bytes(4))
             self._remember(f"reached level {a}")
             self._react(now, f"You just reached level {a}. Tell them.", 0.6)
@@ -771,7 +773,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         helped = None if alone or changing else self._party_target()
         if helped:
             return self._engage(now, helped, "helping the party")
-        if not self.leaving_since and self._raise_fallen(now, dt):
+        if not self.leaving_since and (self._raise_fallen(now, dt) or self._celebrate(now)):
             return
         if self.leaving_since or self._rest(now) or now < self.breath_until:
             return

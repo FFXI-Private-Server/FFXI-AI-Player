@@ -13,6 +13,7 @@ import struct
 import time
 from types import SimpleNamespace as NS
 
+from .fireworks import FIREWORK
 from .brain import clean
 from .nav import distance
 from .net import GIL, TRADE_ACCEPT, TRADE_ANSWER, TRADE_CANCEL, TRADE_OFFER, TRADE_REQUEST, TRADE_START
@@ -143,7 +144,8 @@ class Shopping:
             arms = [(g["score"], slot) for slot, item in list(me.items.items()) if job != me.job and level > 1 and (g := self._usable(item, job, level)) and g["slot"] == 0]
             keep |= {max(arms)[1]} if arms else set()
         needed = self._mission_items()
-        return keep | {slot for slot, item in list(me.items.items()) if item in needed}
+        # The fireworks cost it nothing: selling them would make gil out of thin air
+        return keep | {slot for slot, item in list(me.items.items()) if item in needed or item == FIREWORK}
 
     def _loot(self):
         """Inventory slots to sell to a shop. What brings more on the auction house goes there."""

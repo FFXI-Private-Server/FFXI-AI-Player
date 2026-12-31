@@ -14,11 +14,13 @@ from .nav import distance
 log = logging.getLogger("healer")
 ENGAGED, HEALING = 1, 33
 ASK_EVERY = 3
+LOOK_EVERY = 4                  # seconds between two looks whether they sleep or are poisoned
 GO_AGAIN = 10                   # seconds until it asks the server again to move it
 REACH, STAY, NEAR, LOST = 19, 17, 14, 60    # yalms: cures reach, walks after them, how near it goes, has the server move it
 TOO_NEAR = 12                   # yalms: attacks that hit everyone around reach about this far
-CURE, CURE_II, CURE_III = 1, 2, 3
+CURE, CURE_II, CURE_III, POISONA = 1, 2, 3, 14
 RECAST = {CURE: 5.5, CURE_II: 6, CURE_III: 6.5}
+POISONA_MP, POISONA_CAST, POISONA_RECAST = 8, 1, 5
 
 
 def choose_cure(health, ready):
@@ -46,6 +48,7 @@ class Healer:
 
     patient, fetch = None, False        # fetch: have the server move it there, however near they seem
     next_ask_patient = next_go = next_sit = next_back = 0.0
+    next_look, ailments = 0.0, {}       # ailments: {"sleep" or "poison": when the server said so}
     backing = ()                        # its way out of the reach of what they fight
 
     @property
@@ -61,7 +64,7 @@ class Healer:
     def _got_patient(self, now, patient):
         if (patient and patient["id"]) != (self.patient and self.patient["id"]):
             log.info("looking after %s", patient["name"] if patient else "nobody")
-            self.path, self.next_go, self.fetch = [], 0.0, bool(patient)
+            self.path, self.next_go, self.fetch, self.ailments = [], 0.0, bool(patient), {}
         self.patient = patient
 
     def _look_after(self, now, dt):
@@ -82,6 +85,9 @@ class Healer:
         away = distance(them.pos, me.pos)
         if self._cure(now, them, away):
             return
+        if now >= self.next_look and away < REACH:
+            self.next_look = now + LOOK_EVERY
+            self.send(0x0B5, bytes([0, 0]) + f"!pl look {self.patient['id']}".encode() + b"\0")
         if self.path and distance(self.path[-1], them.pos) > 6:
             self.path = []                      # they moved on
         if not self.path and away > STAY:
@@ -103,6 +109,12 @@ class Healer:
             self._walk(dt, stop=NEAR)
         else:
             self._sit(now)
+
+    def _told_ailment(self, now, text):
+        """The server's answer to "!pl look": "[PL] 1234 sleep"."""
+        _, who, what = text.split(" ")
+        if self.patient and who == str(self.patient["id"]):
+            self.ailments[what] = now
 
     def _go_to_patient(self, now):
         if now < self.next_go or not self._stand(now):
@@ -126,6 +138,11 @@ class Healer:
         me, book = self.me, self.shops["spells"]
         can = [s for s in RECAST if s in me.spells and me.mp >= book[s]["mp"] and book[s]["jobs"].get(me.job, 99) <= me.level and now >= self.recast.get(s, 0)]
         target, spot, spell = them, them.pos, choose_cure(them.hpp, can) if away < REACH else None
+        ill = {a for a, when in self.ailments.items() if now - when < LOOK_EVERY + 1} if away < REACH and them.hpp else set()
+        if not spell and "sleep" in ill and can:
+            spell = min(can)                    # any cure wakes them up
+        if not spell and "poison" in ill and POISONA in me.spells and me.mp >= POISONA_MP and now >= self.recast.get(POISONA, 0):
+            spell = POISONA
         if not spell and me.hpp < 50:
             target, spot, spell = me, me.pos, choose_cure(me.hpp, can)
         if not spell:
@@ -134,9 +151,11 @@ class Healer:
             return True
         self._face(spot)
         self.action(0x03, target, spell)
-        self.casting_until, self.path, self.backing = now + book[spell]["cast"] + 1.5, [], ()
-        self.recast[spell] = now + book[spell]["cast"] + RECAST[spell]
-        log.info("casting %s on %s at %d%%", book[spell]["name"], "itself" if target is me else self.patient["name"], target.hpp)
+        name, cast, recast = ("poisona", POISONA_CAST, POISONA_RECAST) if spell == POISONA else (book[spell]["name"], book[spell]["cast"], RECAST[spell])
+        self.casting_until, self.path, self.backing = now + cast + 1.5, [], ()
+        self.recast[spell] = now + cast + recast
+        self.ailments = {}
+        log.info("casting %s on %s at %d%%", name, "itself" if target is me else self.patient["name"], target.hpp)
         return True
 
     def _sit(self, now):

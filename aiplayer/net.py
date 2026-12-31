@@ -37,7 +37,7 @@ TRADE_START, TRADE_ACCEPT = 0, 2
 TRADE_CANCEL = (0x033, struct.pack("<IHH", 1, 0, 0))
 
 
-GO_TO_PATIENT = re.compile(rb"!pl go \d{1,9} \d{1,3}\0")    # the healers' own command (healer.py)
+GO_TO_PATIENT = re.compile(rb"!pl (go \d{1,9} \d{1,3}|look \d{1,9})\0")    # the healers' own command (healer.py)
 GO_TO_PLACE = re.compile(rb"!ai go \d{1,3}\0")              # and from a town to an outpost (teleports.py)
 GO_BACK = re.compile(rb"!ai back( -?\d{1,4}\.\d){3}\0")     # and to the entrance of the zone it is stuck in
 FIRST_MONSTER = 0x1000000                # characters have lower numbers than monsters and shopkeepers

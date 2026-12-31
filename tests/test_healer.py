@@ -22,7 +22,7 @@ def healer(health=100, away=8, zone=100):
     p.send = lambda kind, body=b"": p.sent.append((kind, body))
     p._way_after = lambda spot: [p.me.pos, spot]
     p.patient = {"id": 50, "name": "Bob", "zone": 100, "out": True}
-    p.moving = 0
+    p.moving, p.next_look, p.ailments = 0, 1e9, {}
     return p, them
 
 
@@ -52,6 +52,28 @@ class Healing(unittest.TestCase):
         p.me.status = 0
         p._look_after(18.4, 0.3)
         self.assertEqual(self.spell(p), CURE)
+
+    def test_wakes_and_cures_poison(self):
+        p, them = healer()
+        p.me.spells.add(14)
+        p.next_look, p.team, p.c["ai_names"] = 0, None, {"Eve"}
+        p._look_after(10, 0.3)
+        self.assertEqual(p.sent[0], (0x0B5, b"\0\0!pl look 50\0"))
+        check_allowed(*p.sent[0], 1, heals=True)
+        p.on_chat(10.5, 29, "", "[PL] 51 sleep")        # someone else
+        p.on_chat(10.5, 0, "Eve", "[PL] 50 poison")     # not the server
+        self.assertEqual(p.ailments, {})
+        p.on_chat(10.5, 29, "", "[PL] 50 sleep")
+        p.on_chat(10.5, 29, "", "[PL] 50 poison")
+        p._look_after(11, 0.3)
+        self.assertEqual(self.spell(p), CURE)
+        p.on_chat(15, 29, "", "[PL] 50 poison")
+        p._look_after(15.1, 0.3)
+        self.assertEqual(self.spell(p), 14)
+        them.hpp = 40                                   # health comes first
+        p.on_chat(25, 29, "", "[PL] 50 poison")
+        p._look_after(25.1, 0.3)
+        self.assertEqual(self.spell(p), CURE_III)
 
     def test_keeps_out_of_reach_of_the_fight(self):
         p, them = healer(away=4)

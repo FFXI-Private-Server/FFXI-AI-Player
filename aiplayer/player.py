@@ -41,6 +41,7 @@ TICK = 0.35
 LONGEST_WAIT = 240                  # seconds the party stands still for someone who is missing
 SAY, SHOUT, TELL, PARTY = 0, 1, 3, 4
 YELL = 26
+SYSTEM = 29                     # what the server itself tells a player
 # Message numbers, from the server's data/enums/msg_basic.yaml
 DEFEATS, EXP, LEVEL_UP, EXP_CHAIN, FELL, BEATEN_BY = 6, 8, 9, 253, 20, 97
 TOO_FAR = {4, 78}
@@ -336,6 +337,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
     # ---- chat ----
 
     def on_chat(self, now, channel, sender, text):
+        if channel == SYSTEM and self.heals and re.fullmatch(r"\[PL\] \d+ \w+", text):    # people can't write on this channel
+            return self._told_ailment(now, text)
         yelled = channel == YELL
         if yelled:
             channel = SHOUT             # it is heard in other zones too, that is all

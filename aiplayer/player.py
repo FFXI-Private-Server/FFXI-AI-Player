@@ -225,6 +225,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         if me.level != self.level_seen:
             self.level_seen = me.level
             self._new_level()
+        self._still_bound()
         self._attack_when_there(now)
         self._errands(now)
         self._review(now)
@@ -343,6 +344,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
     def on_chat(self, now, channel, sender, text):
         if channel == SYSTEM and self.heals and re.fullmatch(r"\[PL\] \d+ \w+", text):    # people can't write on this channel
             return self._told_ailment(now, text)
+        if channel == SYSTEM and (order := re.fullmatch(r"\[AI\] (bind|unbind) (\d+)", text)):
+            return self._bind(int(order[2]) if order[1] == "bind" else None)
         yelled = channel == YELL
         if yelled:
             channel = SHOUT             # it is heard in other zones too, that is all
@@ -1085,7 +1088,7 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
                 return False
             here = p.me.zone == me.zone and not p.me.in_mog_house and distance(p.me.pos, me.pos) < (45 if self.path else 25)
             return p.me.id in me.party and here and (self.path or not (p.resting or p.me.hpp < 60)) and not p.me.dead
-        missing = [p.name for p in self.team if p is not self and not p.busy and p is not self.crew.away and not p._waits_for_escort() and not ready(p) and not (p._job_due() and not self.crew.moogle)]
+        missing = [p.name for p in self.team if p is not self and not p.busy and p is not self.crew.away and not p._waits_for_escort() and not getattr(p, "bound", None) and not ready(p) and not (p._job_due() and not self.crew.moogle)]
         missing += self._guests_missing()
         if self._pull_on():
             missing = [n for n in missing if n != self._puller().name]
@@ -1268,6 +1271,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
             self._stuck("way", slug, goal)
             return False
         tag, spot, to = line
+        if self.bound:
+            return False
         if distance(self.me.pos, spot) < 6:
             log.info("walking into %s", to.replace("_", " "))
             self.send(0x05E, tag.encode() + struct.pack("<3fHBB", *self.me.pos, self.me.index, 0, 0))
@@ -1336,6 +1341,8 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
 
     def _follow(self, now):
         me = self.me
+        if self.bound:
+            return True
         leader = me.entities.get(self.following)
         if leader:
             if apart(leader.pos, me.pos) > 6:
@@ -1396,6 +1403,9 @@ class Player(Peers, Hunting, Dropping, Roles, Danger, Partying, Guests, Company,
         return f"you are walking to {member.name}, about {round(yalms, -1):.0f} yalms away, which takes about {max(1, round(yalms * 1.3 / 5 / 60))} minutes"
 
     def _walk(self, dt, stop=0.0):
+        if self.bound:
+            self.path = []
+            return
         me, left = self.me, self.me.speed * dt
         while self.path and left > 0:
             aim = self.path[0]

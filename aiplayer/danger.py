@@ -51,7 +51,21 @@ class Danger:
     """The part of Player that looks after the party when it is attacked."""
 
     flight = None                       # {"zone", "line", "since", "quiet"}: running away
+    bound = None                        # who told it with !ai bind not to move
     next_look = stand_until = breath_until = 0.0
+
+    def _bind(self, person):
+        self.bound, self.path = person, []
+        if person and self.pull:
+            self.pull = None
+        log.info("stays right here until it is told otherwise" if person else "may move again")
+
+    def _still_bound(self):
+        """Only while the one who said so is in the party and in this zone: they couldn't let it go from elsewhere."""
+        if self.bound:
+            m = self.me.party.get(self.bound)
+            if not m or m.zone and m.zone != self.me.zone:
+                self._bind(None)
 
     def _is_monster(self, entity):
         zone = self.nav_zone
@@ -93,6 +107,8 @@ class Danger:
 
     def _in_danger(self, now, dt):
         """Joins the fight when the party is attacked, or runs. True while running."""
+        if self.flight and self.bound:
+            self.flight = None          # a person told it to stay right there
         if self.flight:
             if self._can("flee", now):
                 self._use(now, "flee")

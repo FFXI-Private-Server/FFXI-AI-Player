@@ -131,7 +131,7 @@ class Roles:
             return None                 # two just fight side by side
         name = self._roles()["puller"]
         p = self if name == self.name else next((p for p in self.everyone if p.name == name and p.me and p.me.id in me.party), None)
-        return p if p and p.nav_zone == self.nav_zone and not p.me.dead and not p._alone() and distance(p.me.pos, me.pos) < 60 else None
+        return p if p and not getattr(p, "bound", None) and p.nav_zone == self.nav_zone and not p.me.dead and not p._alone() and distance(p.me.pos, me.pos) < 60 else None
 
     def _roles_said(self, short=False):
         """The roles in words, for chat."""

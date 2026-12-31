@@ -141,6 +141,26 @@ class Jobs(Teams):
         self.assertGreater(mage.me.pos[0], 5)                   # now it steps back
         self.assertTrue(mage._may_nuke(now, mage.target))
 
+    def test_bound_mages_stay_and_still_heal(self):
+        _, healer, _ = party(WAR, WHM, BLM)
+        person = Member(50, 50, "Kbtaru", 100)
+        healer.me.party[50] = person
+        healer.on_chat(T, 3, "[AI]P3", "[AI] bind 50")
+        self.assertIsNone(healer.bound)                         # only the server says so
+        healer.on_chat(T, 29, "", "[AI] bind 50")
+        healer.path = [(9.0, 0.0, 0.0)]
+        healer._walk(1.0)
+        self.assertEqual((healer.me.pos, healer.path), ((1.5, 0.0, 0.0), []))
+        self.assertTrue(healer._follow(T))
+        healer.me.party_others[0].hpp = 60
+        self.assertTrue(healer._cast(T + 5))
+        self.assertEqual(did(healer)[:2], (0x03, 1))
+        healer._still_bound()
+        self.assertEqual(healer.bound, 50)
+        person.zone = 101                                       # they left: it is free again
+        healer._still_bound()
+        self.assertIsNone(healer.bound)
+
     def test_the_tank_takes_the_second_monster_off_the_healer(self):
         now = time.monotonic()
         tank, _, _ = party(WAR, BLM, WHM)

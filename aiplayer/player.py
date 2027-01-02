@@ -85,6 +85,7 @@ CAST_MAGIC = 0x03
 
 
 class Player(Kit, Rescue, Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, Guests, Company, Jobs, Shopping, Seller, Healer, Town, Goals, Teleports, Training, Raising, Fireworks, Boss, Relay, Banter):
+    cast_from = 0.0, (0.0, 0.0, 0.0)    # when and where it began its spell
     last_question = None                # (what a person asked, what was said before)
     hands_off = {}                      # monsters the server didn't let it attack -> until when
     stuck = {}                          # "way" or "path" -> (zone, since when, last time, entrances it was put at)
@@ -232,11 +233,13 @@ class Player(Kit, Rescue, Peers, Hunting, Dropping, Orders, Roles, Danger, Watch
         self.path = []
         self._position()
         self._position()
+        self.cast_from = time.monotonic(), self.me.pos
 
     def on_interrupted(self, now):
         """Its spell came to nothing: no reason to stand there any longer."""
         if now < self.casting_until:
-            log.info("the spell was interrupted")
+            began, spot = self.cast_from
+            log.info("the spell was interrupted: %s", "it moved" if distance(spot, self.me.pos) > 0.3 else "it was hit" if self.last_hit >= began else "no reason known")
             self.casting_until = now + 0.5
             if self.raise_until[1] > now:       # once more, at once
                 self.raised = {k: t for k, t in self.raised.items() if k != self.raise_until[0]}
@@ -246,6 +249,7 @@ class Player(Kit, Rescue, Peers, Hunting, Dropping, Orders, Roles, Danger, Watch
     def action(self, number, entity, *extra):
         if number == CAST_MAGIC:
             self._stand_still()
+            log.info("begins a spell")
         self.send(0x01A, struct.pack("<IHH", entity.id, entity.index, number) + struct.pack("<4I", *(extra + (0,) * (4 - len(extra)))))
 
     # ---- each tick ----

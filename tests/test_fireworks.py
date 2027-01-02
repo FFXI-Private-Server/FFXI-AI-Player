@@ -8,6 +8,9 @@ class P(Fireworks):
     def __init__(self, items):
         self.me, self.sent, self.next_sit, self.casting_until = NS(id=7, index=9, items=items, status=0), [], 0, 0
 
+    def _stand_still(self):
+        pass
+
     def send(self, kind, body):
         self.sent.append((kind, body))
 

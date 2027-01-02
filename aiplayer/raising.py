@@ -72,7 +72,12 @@ class Raising:
         if not ASKS.search(text) or NOT_THE_SPELL.search(text) or len(text.split()) > 20:
             return False
         ours = [m for m in me.party_others if m.name]
-        if self.heals or self.sells or not ours or sender not in [m.name for m in ours] and not (channel == TELL and self._is_owner(sender)):
+        if self.heals:
+            r = self.rescue
+            words = (f"I'm here for {self.patient['name']}, one moment" if r["up"] is None else f"{self.patient['name']} is up again, just curing") if r and self.patient else \
+                "I come by myself when someone in a party with AI players is down and nobody there can raise"
+            return self._about_raise(now, channel, sender, words, mentions(text, self.name))
+        if self.sells or not ours or sender not in [m.name for m in ours] and not (channel == TELL and self._is_owner(sender)):
             return False
         down = [m for m in ours if m.hpp == 0]
         who = next((m for m in down if mentions(text, m.name)), None) or next((m for m in down if m.name == sender), None) or next(iter(self._people_down()), None) or next(iter(down), None)

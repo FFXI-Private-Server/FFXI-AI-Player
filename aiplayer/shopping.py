@@ -219,6 +219,7 @@ class Shopping:
             spell = self.shops["scrolls"].get(item)
             level = spell and self.shops["spells"][spell]["jobs"].get(me.job)
             if level and level <= me.level and spell not in me.spells and self.refused.get(("learn", slot), 0) < now:
+                self._stand_still()
                 self.send(0x037, struct.pack("<IIHBxI", me.id, 0, me.index, slot, 0))
                 self.refused["learn", slot] = now + 60
                 self.casting_until = now + 6

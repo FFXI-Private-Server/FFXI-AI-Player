@@ -30,6 +30,7 @@ class Fireworks:
             return True
         self.to_celebrate = self.to_celebrate[1:]
         self.casting_until = now + 4            # it has to stand still
+        self._stand_still()
         self.send(0x037, struct.pack("<IIHBxI", me.id, 0, me.index, slot, 0))
         log.info("sets off a firework for its new level")
         return True

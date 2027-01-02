@@ -44,6 +44,9 @@ def text(d, start, end=None):
     return "".join(c for c in raw.decode("shift_jis", "ignore") if c.isprintable()).strip()
 
 
+MAGIC_START, INTERRUPTED = 8, 0x7073        # "sp.." instead of "ca..": the spell came to nothing (src/map/enums/four_cc.h)
+
+
 def bits(d, at, count):
     return int.from_bytes(d, "little") >> at & ((1 << count) - 1)
 
@@ -202,6 +205,8 @@ class State:
     def _x028(self, d):
         actor, targets = bits(d, 40, 32), bits(d, 72, 6)
         command = bits(d, 82, 4)
+        if actor == self.id and command == MAGIC_START and bits(d, 86, 16) == INTERRUPTED:
+            self.note("interrupted")
         if targets:
             self.note("action", actor=actor, command=command, target=bits(d, 150, 32))
 

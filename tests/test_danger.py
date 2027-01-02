@@ -14,7 +14,7 @@ class P(Danger, Boss):
         self.name, self.sent, self.said, self.acted = name, [], [], []
         self.me = NS(id=id, index=id, level=10, hpp=100, dead=False, status=0, pos=(0.0, 0.0, 0.0), entities={}, party={}, party_others=[])
         self.crew, self.foes, self.foe_on, self.checked, self.hands_off, self.target, self.path, self.resting = None, {}, {}, {}, {}, None, [], False
-        self.nav_zone, self.leaving_at = "here", 0
+        self.nav_zone, self.leaving_at, self.casting_until = "here", 0, 0
         self.levels = {900: 10, 901: 10, 902: 25}
         self._can = lambda what, now: False
         self.world = NS(hunters=lambda z: {}, monsters=lambda z: {900: "Bee", 901: "Yagudo", 902: "Dragon"}, notorious=lambda z: {}, spawn_levels=lambda z: self.levels, exits={"here": [LINE]}, title=lambda s: s.replace("_", " "))

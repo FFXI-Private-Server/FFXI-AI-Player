@@ -15,6 +15,7 @@ log = logging.getLogger("rescue")
 PARTY, SAY = 4, 0
 LIES, ANSWER_TAKES, COMES_FOR = 4, 30, 600      # seconds: before anyone is called, until it asks again, and how long a call is good for
 WHERE_AGAIN, TOO_LONG, PUT_AGAIN = 20, 240, 15  # seconds between two looks where they are; of running, before the server puts it there
+CURED, CURES = 80, 30       # health in percent, and seconds: it cures who it raised until one of these
 NEAREST = 6                     # home points it looks at closely
 TOLD = re.compile(r"\[PL\] (\d+) (coming|no)")
 CALLED = re.compile(r"\[PL\] (\d+) raise (\d+) (-?\d+\.\d) (-?\d+\.\d) (-?\d+\.\d)")
@@ -155,7 +156,7 @@ class Rescue:
         if self.patient and self.patient["id"] == id:
             if not self.rescue or self.rescue["id"] != id or self.rescue["zone"] != zone:
                 log.info("has to raise %s in %s", self.patient["name"], self.world.name(zone))
-                self.rescue, self.path = {"id": id, "zone": zone, "since": now, "home": None, "straight": False, "said": False, "up": False, "put": -99.0}, []
+                self.rescue, self.path = {"id": id, "zone": zone, "since": now, "home": None, "straight": False, "said": False, "up": None, "put": -99.0}, []
             self.rescue["pos"] = at
         return True
 
@@ -165,13 +166,16 @@ class Rescue:
     def _go_raise(self, now, dt):
         """Each tick while it has someone to raise."""
         me, r = self.me, self.rescue
+        them = me.entities.get(r["id"]) if r["zone"] == me.zone else None
+        if them and them.hpp > 0:
+            if r["up"] is None:
+                r["up"], self.next_go, self.path = now, now + 1, []
+            if them.hpp < CURED and now - r["up"] < CURES:
+                self.next_go = now + 1          # not without curing them first
         if now >= self.next_go:
             self.next_go = now + WHERE_AGAIN
             self._server(f"!pl go {r['id']} {self.patient['zone']}")       # if they stand again, the server takes the mark off
-        them = me.entities.get(r["id"]) if r["zone"] == me.zone else None
         if them and them.hpp > 0:
-            if not r["up"]:
-                r["up"], self.next_go, self.path = True, now + 1, []
             if not self._cure(now, them, distance(them.pos, me.pos)):
                 self._sit(now)
             return

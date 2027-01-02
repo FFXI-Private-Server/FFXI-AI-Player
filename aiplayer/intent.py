@@ -92,15 +92,41 @@ def gil_order(text, ai_names):
     return to, int(amount[1]) if amount else None
 
 
-def really_others(text):
+# Without one of these it is a remark or an order: "everyone to the dunes, to Kbtaru's location"
+ASKING = re.compile(r"\?|^\W*(?:(?:hey|hi|yo|so|and|ok|but|\[?ai\]?\w+|\w+,)\s+)*(?:what\w*|how\w*|who\w*|where\w*|which|when|is|are|does|do|did|has|have|can|could|tell me|show me|check)\b", re.I)
+ORDER = re.compile(r"\b(i am|i'm|im) telling you\b|^\W*(?:\[?ai\]?\w+,?\s+)?(?:please |pls |plz )?(?:come|go|follow|heal|cure|raise|help|get|use|cast|attack|pull|kill|wait|stay|join|everyone|lets|let's|all of you)\b", re.I)
+SOMEONE = re.compile(r"\b(he|she|his|her|him|they|their|them|hes|shes)\b|\b(other|another|that|this) (player|person|guy|one)s?\b|"
+                     r"\b(?:does|did|has|is|was)\s+(?!(?:it|that|this|there|the|an?|any\w*|some\w*|every\w*|no\w*|my|your|our|raise|here|what|level|lvl|best|good|ok|he|she|who|where|in|on|at|to|for|not)\b)[a-z]{3,}\s+(?:have|has|got|wear\w*|own|carry\w*|is|level|lvl|at|now|right|doing|using|playing|on)\b", re.I)
+# What an AI player says when it ducks a question, though nobody asked about anyone
+DUCKS = re.compile(r"\bask (?:them|him|her|others)\b|\b(?:don'?t|can'?t|won'?t|cannot|not going to) (?:share|talk about|confirm|discuss|tell you|say) .{0,25}\b(?:others?'?|other (?:players?|people)|another player|anyone else|someone else)\b|"
+                   r"\b(?:others'?|other (?:players?|people)'?s?|anyone else'?s?|someone else'?s?) (?:info\w*|stuff|business|gear|plans|items|inventory|situation)\b|\bwhat (?:the )?others? (?:players? )?(?:are|have|has|is) (?:up to|doing|got)?", re.I)
+
+
+# "what Dravek has", "Dravek's gear": a name it has never met, by its capital letter
+NAMED = re.compile(r"\b(?:what|how much \w+|how many \w+|which \w+|what (?:level|lvl|job|gear) (?:is|does|has)) (?:\[AI\])?[A-Z][a-z]{2,}(?: (?:has|have|is|wears|owns|carries)\b|\W*$)|\b[A-Z][a-z]{2,}'s (?:gil|gear|level|lvl|job|items?|bags?|inventory|weapon|armou?r|stats|hp|mp)\b")
+BELONGINGS = re.compile(r"\b(gil|money|inventory|bags?|gear|wear\w*|equipped)\b", re.I)
+
+
+def _ordered(text):
+    return bool(ORDER.search(text) and not BELONGINGS.search(text))
+
+
+def really_others(text, names=()):
     """The model likes to call questions about the AI player itself "others"; this checks its answer."""
     text = re.sub(r"\b(do|did|can|could|would|will|have) (you|u) (know|tell|see|find out|say|check|heard?|guess)\b", "", text, flags=re.I)
+    if not ASKING.search(text) or _ordered(text) or not (SOMEONE.search(text) or NAMED.search(text) or any(mentions(text, n) for n in names)):
+        return False                    # "where to?", "where is g 7": nobody is meant
     return bool(STATS.search(text) and not re.search(r"\b(you|your|yours|yourself|u|ur|i|my|we|our)\b", text, re.I))
 
 
 def about_others(text, me, names):
     """Does the text ask about the belongings, stats or whereabouts of one of these characters?"""
+    if not ASKING.search(text) or _ordered(text):
+        return False
     others = [n for n in names if n.lower() != me.lower()]
+    spoken_to = next((m for n in others if (m := re.match(rf"\W*(?:{pattern(n)})\W+(?=.*\b(?:you|your|u|ur)\b)", text, re.I))), None)
+    if spoken_to:
+        text = text[spoken_to.end():]       # "rodvik are you changing your job?" asks Rodvik, not about Rodvik
     return bool(STATS.search(text) and any(mentions(text, n) or len(n) > 3 and mentions(text, n + "s") for n in others))
 
 

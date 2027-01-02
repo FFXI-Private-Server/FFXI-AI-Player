@@ -45,7 +45,7 @@ class Healing(unittest.TestCase):
         self.assertEqual(self.spell(p), CURE_III)
         them.hpp = 100
         p._look_after(11, 0.3)
-        self.assertEqual(len(p.sent), 1)                # still casting
+        self.assertEqual(len([1 for kind, _ in p.sent if kind == 0x01A]), 1)                # still casting
         p._look_after(15, 0.3)
         self.assertEqual(p.sent[-1], (0x0E8, struct.pack("<I", 1)))
         # Hurt again: it gets up first
@@ -110,7 +110,7 @@ class Healing(unittest.TestCase):
         self.assertTrue(p._cast(10))
         self.assertEqual(self.did(p), (61, 3, CURE_III))
         self.assertTrue(p._cast(11))                    # still casting
-        self.assertEqual(len(p.sent), 1)
+        self.assertEqual(len([1 for kind, _ in p.sent if kind == 0x01A]), 1)
         self.assertTrue(p._cast(14.5))                  # and straight on with the next one, though Cure III isn't back
         self.assertEqual(self.did(p), (61, 3, CURE_II))
 

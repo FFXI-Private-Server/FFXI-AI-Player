@@ -207,6 +207,8 @@ class Danger:
         if self.target:
             self.target, self.path = None, []
         self.resting = False
+        if now < self.casting_until:
+            return True                 # first the spell, then it runs
         if me.status in (ENGAGED, HEALING):
             if now - f.get("asked", 0) > 1.5:
                 f["asked"] = now

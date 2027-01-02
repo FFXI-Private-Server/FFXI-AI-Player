@@ -255,11 +255,7 @@ class Shopping:
 
     def _belongings(self):
         """What it knows and wears, in words."""
-        me, facts = self.me, []
-        if me.spells_known:
-            known = [self.shops["spells"][s]["name"].replace("_", " ").title() for s in sorted(me.spells) if s in self.shops["spells"]]
-            if known:
-                facts.append("spells you already know, so you don't need their scrolls: " + ", ".join(known))
+        me, facts = self.me, self._kit_facts()
         worn = [self.shops["names"].get(me.items.get(slot)) for slot in me.worn.values()]
         if any(worn):
             facts.append("you wear: " + ", ".join(w for w in worn if w))
@@ -419,7 +415,7 @@ class Shopping:
             return self._chosen(now, trip, answer)
         agree = answer.get("vote") != "no" if isinstance(answer, dict) else True
         trip.votes[self.name] = agree
-        words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
+        words = self._honest(clean(answer.get("say"), self.name)) if isinstance(answer, dict) else ""
         if self.crew.trip is trip:
             answer = "Yes" if agree else "No"
             if not re.search(rf"\b{answer}\b", words, re.I):

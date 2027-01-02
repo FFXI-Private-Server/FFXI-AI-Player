@@ -85,10 +85,13 @@ class Raising:
         log.info("%s asks for a raise%s: %s", sender, f" for {who.name}" if who else "", able.name if able else "nobody can")
         if not able:
             # In another program there may be a mage who can, and who answers for itself
-            others = any(m.name in self.c["ai_names"] and m.level >= LEVELS.get(m.job, 99) and m.id not in [p.me.id for p in self.everyone if p.me] for m in ours)
-            if others and channel != TELL:
+            if self._raiser_elsewhere() and channel != TELL:
                 return True
-            more = f" If nobody comes by, go back to your home point, and we'll wait for you{'' if who.name == sender else ' both'}." if who else ""
+            more = ""
+            if who and who.name not in self.c["ai_names"]:
+                for p in [self, *(p for p in self.everyone if p is not self and p.me and p.me.id in me.party)]:
+                    p._call_raiser(now, asked_for=who.id)
+                more = self._call_in_words(who).replace(f"{who.name}." if who.name == sender else "\0", "you.")
             return self._about_raise(now, channel, sender, self._why_no_raise() + more, self._speaks_first(""))
         mine = able is self
         if not who:

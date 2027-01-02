@@ -44,7 +44,7 @@ class Banter:
             self.outbox.append((now, PARTY, None, fallback))
 
     def _party_line(self, now, fallback, must, turns, answer):
-        words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
+        words = self._honest(clean(answer.get("say"), self.name)) if isinstance(answer, dict) else ""
         if must and not all(m.lower() in words.lower() or m.startswith(PREFIX) and mentions(words, m) for m in must):
             words = fallback
         # Small models like to repeat themselves

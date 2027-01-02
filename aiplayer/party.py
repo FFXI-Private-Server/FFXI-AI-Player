@@ -505,7 +505,7 @@ class Partying:
             self.outbox.append((now, channel, person, meaning))
 
     def _person_line(self, now, person, channel, meaning, must, answer):
-        words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
+        words = self._honest(clean(answer.get("say"), self.name)) if isinstance(answer, dict) else ""
         if len(words.split()) < 4 or not all(m.lower() in words.lower() or m.startswith(PREFIX) and mentions(words, m) for m in must):
             words = meaning
         if channel == PARTY and person not in [m.name for m in self.me.party_others]:

@@ -60,13 +60,13 @@ class Healer:
     def _about_healing(self):
         """For the model."""
         return ("you are a healer for beginners and do nothing else: anyone below level 10 who says !pl outside a city gets a healer like you, who follows and cures them until level 10. "
-                "!pl off ends it. You stay out of their party, because your level would take away their experience, and you never fight" +
+                "!pl off ends it. You also come and raise people who lie knocked out in a party with AI players where nobody can. You stay out of their party, because your level would take away their experience, and you never fight" +
                 (f". Right now you look after {self.patient['name']}" if self.patient else ". Right now nobody needs you"))
 
     def _got_patient(self, now, patient):
         if (patient and patient["id"]) != (self.patient and self.patient["id"]):
             log.info("looking after %s", patient["name"] if patient else "nobody")
-            self.path, self.next_go, self.fetch, self.ailments = [], 0.0, bool(patient), {}
+            self.path, self.next_go, self.fetch, self.ailments, self.rescue = [], 0.0, bool(patient), {}, None
         self.patient = patient
 
     def _look_after(self, now, dt):
@@ -81,6 +81,8 @@ class Healer:
             return self._wait_at_home(now, dt)
         if not self.patient["out"]:             # in a city, between two zones or gone for a moment
             return self._sit(now)
+        if self.rescue:
+            return self._go_raise(now, dt)
         them = me.entities.get(self.patient["id"]) if self.patient["zone"] == me.zone else None
         if self.fetch or not them or distance(them.pos, me.pos) > LOST:
             return self._go_to_patient(now)

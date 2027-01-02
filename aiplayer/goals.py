@@ -175,7 +175,7 @@ class Goals:
         choice = answer.get("choice") if isinstance(answer, dict) else None
         if choice not in trip.options:
             choice = self._best_option(trip.options)
-        words = clean(answer.get("say"), self.name) if isinstance(answer, dict) else ""
+        words = self._honest(clean(answer.get("say"), self.name)) if isinstance(answer, dict) else ""
         choice = trip.votes[self.name] = said_choice(words, choice, trip.options)
         if self.crew.trip is trip:
             if not re.search(WORDS[choice], words, re.I):

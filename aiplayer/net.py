@@ -37,7 +37,8 @@ TRADE_START, TRADE_ACCEPT = 0, 2
 TRADE_CANCEL = (0x033, struct.pack("<IHH", 1, 0, 0))
 
 
-GO_TO_PATIENT = re.compile(rb"!pl (go \d{1,9} \d{1,3}|look \d{1,9})\0")    # the healers' own command (healer.py)
+GO_TO_PATIENT = re.compile(rb"!pl ((go|near) \d{1,9} \d{1,3}|look \d{1,9}|home \d{1,3})\0")    # the healers' own command (healer.py)
+CALL_RAISER = re.compile(rb"!pl raise \d{1,9}\0")             # anyone with a person to raise in the party (rescue.py)
 GO_TO_PLACE = re.compile(rb"!ai go \d{1,3}\0")              # and from a town to an outpost (teleports.py)
 GO_BACK = re.compile(rb"!ai back( -?\d{1,4}\.\d){3}\0")     # and to the entrance of the zone it is stuck in
 FIRST_MONSTER = 0x1000000                # characters have lower numbers than monsters and shopkeepers
@@ -101,7 +102,7 @@ def check_allowed(kind, body, char_id, vendors=(), friends=(), asked_by=None, tr
         # "!" starts a server command such as !hardcore
         if heals and kind == 0x0B5 and GO_TO_PATIENT.fullmatch(text):
             return
-        if kind == 0x0B5 and (GO_TO_PLACE.fullmatch(text) or GO_BACK.fullmatch(text)):
+        if kind == 0x0B5 and (CALL_RAISER.fullmatch(text) or GO_TO_PLACE.fullmatch(text) or GO_BACK.fullmatch(text)):
             return
         if text.lstrip()[:1] in (b"!", b"/", b"@", b"\0", b""):
             raise Refused(f"chat that looks like a command: {text[:20]!r}")

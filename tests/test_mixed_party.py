@@ -142,7 +142,7 @@ class Words(unittest.TestCase):
         self.assertEqual(order_of("can you pull a crab?", AI), ("pull", "crab"))
 
     def test_what_to_leave_alone(self):
-        for text, kinds in {"Avoid the goblins": ["goblins"], "do not pull a bogy": ["bogy"], "no gobs": ["gobs"]}.items():
+        for text, kinds in {"Avoid the goblins": ["goblins"], "stat away from gobs": ["gobs"], "do not pull a bogy": ["bogy"], "no gobs": ["gobs"]}.items():
             self.assertEqual(wanted_in(text, SPARE), kinds, text)
 
 

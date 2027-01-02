@@ -109,6 +109,7 @@ class Words(unittest.TestCase):
 
     def test_not_here_is_not_wait_here(self):
         self.assertTrue(NOT_HERE.search("koko and ron not here"))
+        self.assertTrue(NOT_HERE.search("waiting for ron"))
         self.assertFalse(NOT_HERE.search("wait here"))
 
     def test_too_low_is_no_order(self):
@@ -187,6 +188,34 @@ class Pulls(unittest.TestCase):
         self.assertFalse(p.no_pull)
         self.hear("pull a bee")
         self.assertEqual(p._not_spared({900: "Bee"}), {900: "Bee"})
+
+
+class ChasedOut(unittest.TestCase):
+    def setUp(self):
+        self.online = Player.online
+
+    def tearDown(self):
+        Player.online = self.online
+
+    def test_the_second_time_they_heal_and_go_back_together(self):
+        tank, mage = with_skylett()
+        for p in (tank, mage):
+            p.outbox, p.driven = [], []
+        tank._driven_out(T)
+        self.assertEqual((tank.outbox, mage.breath_until), ([], 0.0))
+        tank._driven_out(T + 100)
+        mage.driven = [T]
+        mage._driven_out(T + 103)
+        self.assertEqual(tank.breath_until, mage.breath_until)
+        self.assertGreater(mage.rest_until, T + 103)
+        self.assertEqual(len(tank.outbox) + len(mage.outbox), 1)
+        self.assertIn("!ai bring", tank.outbox[0][3])
+
+    def test_someone_still_loading_the_zone_is_not_down(self):
+        tank, _ = with_skylett()
+        self.assertEqual(len(tank._people_down()), 1)
+        del tank.me.entities[3]
+        self.assertEqual(tank._people_down(), [])
 
 
 class Follow(unittest.TestCase):

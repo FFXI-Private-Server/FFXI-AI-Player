@@ -17,6 +17,7 @@ PER_LEVEL = 1.45        # how much stronger a monster or player gets with each l
 MARGIN = 1.3            # what one healthy player can take on, in monsters of its own level
 TOGETHER = 0.15         # each further player makes the whole party this much stronger: one tanks, one heals. Each further monster does the same for them
 LONGEST_RUN, BREATHER = 180, 20
+DRIVEN_LATELY, REGROUP, PARTY = 600, 60, 4
 RUN = re.compile(r"^\W*((ok|everyone|everybody|guys|all|please|just|quick|lets|let'?s|we (should|need to|have to|gotta))\W+)*"
                  r"(run|flee|retreat|escape|zone|get out|get away)\b(?!\s+(to|into|around|back)\b)", re.I)
 STAND = re.compile(r"\b(don'?t|do not|stop|no) (run|running|flee)|\b(fight|attack|kill|stand|help)\b", re.I)
@@ -52,9 +53,25 @@ def too_dangerous(party, foes):
 class Danger:
     """The part of Player that looks after the party when it is attacked."""
 
+    driven = []                         # when it had to flee out of a zone, lately
+    told_stuck = -9999.0
     flight = None                       # {"zone", "line", "since", "quiet"}: running away
     bound = None                        # who told it with !ai bind not to move
     next_look = stand_until = breath_until = 0.0
+
+    def _driven_out(self, now):
+        """It fled into another zone. If that keeps happening, going back one by one never works: they heal, and go back together."""
+        self.driven = [t for t in self.driven if now - t < DRIVEN_LATELY] + [now]
+        if len(self.driven) < 2:
+            return
+        fellows = [p for p in self.crew.players if p is self or p.me and p.me.zone == self.me.zone and p.me.id in self.me.party and not p.me.dead]
+        for p in fellows:
+            p.breath_until, p.rest_until, p.moving_on = now + REGROUP, now + REGROUP, 0.0
+        log.info("driven out %d times: heals, and goes back with %d others", len(self.driven), len(fellows) - 1)
+        person = self._boss() or next((m for m in self.me.party_others if m.name and m.name not in self.c["ai_names"]), None)
+        if person and all(now - p.told_stuck > DRIVEN_LATELY / 2 for p in fellows):
+            self.told_stuck = now
+            self.outbox.append((now + 1, PARTY, None, f"{person.name}, we keep getting chased out on the way to you. type !ai bring and we're with you right away. if not, we heal up and try again together"))
 
     def _bind(self, person):
         self.bound, self.path = person, []

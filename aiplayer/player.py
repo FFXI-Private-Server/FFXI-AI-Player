@@ -73,7 +73,7 @@ CHOICE = {"type": "object", "required": ["do", "say"], "properties": {
 
 LEAVE = re.compile(r"\b(leave|bye|go away|get (lost|out)|kick(ed)?|quit|disband|drop( out)?|go home|done with you|solo|alone|split( up)?|dismissed?|don'?t need you)\b", re.I)
 TOO_LOW = re.compile(r"\b(i'?m|i am|im|we'?re|we are|you'?re|ur|its|it'?s)\b.{0,12}\b(low|high|weak|strong|hard)\b", re.I)
-NOT_HERE = re.compile(r"\b(not|isn'?t|aren'?t|arent|isnt) (here|with us|with me|coming)\b|\bmissing\b|\bstuck\b", re.I)
+NOT_HERE = re.compile(r"\b(not|isn'?t|aren'?t|arent|isnt) (here|with us|with me|coming)\b|\bmissing\b|\bstuck\b|\bwaiting (for|on)\b", re.I)
 JOIN_US = re.compile(r"\bjoin (us|me|my (party|group))\b", re.I)
 FIGHT_HERE = re.compile(r"\b(fight|hunt|level|exp|xp|farm|camp|pull|kill)\w*\b.{0,20}\bhere\b", re.I)
 
@@ -277,6 +277,9 @@ class Player(Peers, Hunting, Dropping, Orders, Roles, Danger, Watch, Partying, G
         if self.flight:
             log.info("got away")
             self.flight, self.breath_until = None, now + BREATHER
+            self._driven_out(now)
+        else:
+            self.breath_until = 0.0
         slug = self.world.slugs.get(me.zone)
         if self.nav:
             self.nav.close()

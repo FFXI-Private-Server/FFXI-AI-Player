@@ -47,7 +47,7 @@ class Raising:
         """People in the party who lie knocked out in this zone."""
         me = self.me
         return [m for m in me.party_others if m.hpp == 0 and m.name and m.name not in self.c["ai_names"] and m.zone in (0, me.zone)
-                and not (m.id in me.entities and me.entities[m.id].hpp > 0)]
+                and (me.entities[m.id].hpp == 0 if m.id in me.entities else m.pos is not None)]       # with neither, they are still loading the zone
 
     def _who_raises(self):
         """Of the AI players of its group in this party and zone: who would do it."""

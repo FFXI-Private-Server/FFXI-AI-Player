@@ -39,7 +39,7 @@ GIVE = re.compile(r"\b(you|should|can|be|is|go|please)?\s*\b(tank|pull|heal)(er|
 WHO = re.compile(r"\bwho('?s| is| will| can| does)?\s+(the\s+|our\s+|gonna\s+|going to\s+)?(tank|pull|heal)(s|er|ing)?\b|\b(what|who)\b.{0,12}\b(roles|jobs)\b", re.I)
 READY = re.compile(r"^\W*((i'?m|im|i am|we'?re|we are|all|ok|okay)\s+)*(ready|rdy|next( one)?|bring it|another( one)?)\W*$", re.I)
 ARTICLES = r"(?:(?:a|an|the|that|some|one|another|more|of|those|these|any|only|just)\s+)*"
-WHAT = re.compile(rf"\bpull(?:ing)?\s+(?:us\s+|me\s+)?{ARTICLES}([a-z][a-z' ,&/+]{{2,60}})", re.I)
+WHAT = re.compile(rf"\bpull(?:ing|s)?\s+(?:us\s+|me\s+)?{ARTICLES}([a-z][a-z' ,&/+]{{2,60}})", re.I)
 AND = re.compile(rf"\s*(?:[,&/+]|\b(?:and|or|n)\b)[\s,]*{ARTICLES}", re.I)
 ANYTHING = re.compile(r"\b(anything|whatever|everything|something( else)?|any (mobs?|monsters?))\b", re.I)
 # Words around the names of monsters that don't change what is meant: "sorry, only clippers and pugils please"
@@ -54,6 +54,12 @@ CAMP_OVER = re.compile(r"\b(break|leave|end|stop|no more|forget) (the |this |our
 TO_CAMP = re.compile(r"\b(back|return|get|go|come|run)( back)? to (the |our )?camp\b", re.I)
 COME = re.compile(r"\b(come|get|run) (back|here|over here|on back|to me|with me)\b|\bfollow me\b|\bon me\W*$|\bcome to [a-z]{3,15}\W*$|\bgather\b|\bregroup\b|\b(pull|fall) back\b", re.I)
 WITH_ME = re.compile(r"\b(follow|with me)\b", re.I)
+# What a person's own macro says: they are bringing one. Not an order for the puller
+BRINGS = re.compile(r"^\W*(now )?pulling\b(?! back)(?!.*\b(please|pls|plz|now|again|time)\b)|^\W*(i )?(got|have|bringing) (one|another|a [a-z ]{3,20}|two|some)( more)?( coming| incoming| inc)?\W*$|\b(incoming|inc)\W*$", re.I)
+ASKS_WHY = re.compile(r"^\W*(\w+ )?(why|how|what|did|does|is|are|was|were|who told)\b.*\?", re.I)
+NO = re.compile(r"^\W*(no+|nope|nah|stop( it| that)?|cancel( that)?)(\W+(no+|stop|not that|dont|don'?t))*\W*$", re.I)
+SPARE = re.compile(rf"\b(?:avoid|stay away from|keep away from|leave|(?:don'?t|do not|dont|never|no more)\s+(?:pull|fight|attack|kill|touch|aggro)|no)\s+{ARTICLES}([a-z][a-z' ,&/+]{{2,60}})", re.I)
+TAKES_BACK = 45                     # seconds in which "no" means the last order to pull
 PULL_BACK = re.compile(r"\bpull(ing)? back\b", re.I)
 SYNC = re.compile(r"(level|lvl|lv) ?-?sync|\bsync\b", re.I)
 NO_SYNC = re.compile(r"\b(stop|end|no|dont|don't|cancel|remove|without|off)\b", re.I)
@@ -89,7 +95,7 @@ def order_of(text, ai_names):
         return "stop"
     if WHO.search(text):
         return "who"
-    if "?" in text and not re.search(r"\b(can|could|will|would) (you|someone|somebody)\b", text, re.I):
+    if "?" in text and (ASKS_WHY.search(text) or not re.search(r"\b(can|could|will|would) (you|someone|somebody)\b", text, re.I)):
         return None
     took = TAKE.search(text)
     if took:
@@ -98,7 +104,17 @@ def order_of(text, ai_names):
     gave = GIVE.search(text)
     if named and gave and gave[2] and not re.search(r"\b(heal|tank) (me|him|her|them|us|kb\w*)\b", text, re.I):
         return "give", NAMES[gave[2].lower()], named
-    what, wanted = WHAT.search(text), []
+    if BRINGS.search(text):
+        return "brings"
+    wanted = wanted_in(text)
+    if PULL.search(text) or READY.search(text) or (wanted and len(text.split()) < 9):
+        return "pull", " and ".join(wanted) or None
+    return None
+
+
+def wanted_in(text, pattern=WHAT):
+    """The kinds of monster named after "pull"."""
+    what, wanted = pattern.search(text), []
     for part in AND.split(what[1].lower()) if what else ():
         words = []
         for word in part.split():
@@ -110,9 +126,7 @@ def order_of(text, ai_names):
         wanted.append(" ".join(words))
         if len(words) < len(part.split()):
             break
-    if PULL.search(text) or READY.search(text) or (wanted and len(text.split()) < 9):
-        return "pull", " and ".join(wanted) or None
-    return None
+    return wanted
 
 
 def singular(word):
@@ -150,6 +164,8 @@ class Roles:
     why_not = ("", 0.0)                 # why it isn't pulling, and when that was last logged
     asked_to_pull = False               # a person asked, and has not seen a pull or heard why not
     wanted = None                       # the kinds of monster a person asked for, until they ask for something else
+    spared = None                       # the kinds of monster a person said to leave alone
+    told_to_pull = -9999.0              # when a person last said to pull
     missed = ("", 0.0)                  # why there was none of those, and when it said so
 
     def _roles(self):
@@ -211,6 +227,8 @@ class Roles:
             e = me.entities.get(m.id)
             if not e or distance(e.pos, me.pos) >= 50:
                 continue
+            if m.hpp == 0:
+                return f"{m.name} is knocked out"
             if m.hpp < health:
                 return f"{m.name} has only {m.hpp}% health"
             if e.status == ENGAGED:
@@ -241,6 +259,9 @@ class Roles:
             return False
         if self.no_pull:
             return self._cannot_pull(now, "told not to")
+        down = self._people_down()
+        if down:
+            return self._cannot_pull(now, f"{down[0].name} is knocked out")
         if order and order["until"] > now and (order["kind"] in ("stay", "rest") or order["kind"] == "hunt" and order["zone"] != self.nav_zone):
             return self._cannot_pull(now, "we're on our way to town" if order["kind"] == "rest" else "we're told to wait" if order["kind"] == "stay" else f"we're on our way to {self.world.title(order['zone'])}")
         if self.path or (self.task and self.task["kind"] != "hunt"):
@@ -261,12 +282,12 @@ class Roles:
         waits_for = self._not_ready(hurried=now < self.ready_until)
         if waits_for:
             return self._cannot_pull(now, waits_for)
-        names = self.world.monsters(self.nav_zone)
+        names = self._not_spared(self.world.monsters(self.nav_zone))
         if self.wanted:
             names = matching(names, self.wanted, self.world.kinds(self.nav_zone))
             if not names:
                 self._say_to_party(now, f"There are no {self.wanted} in this area at all, so you'll pull what there is.", (self.wanted,), fallback=f"no {self.wanted} in this area, pulling what's here", urgency=0)
-                self.wanted, names = None, self.world.monsters(self.nav_zone)
+                self.wanted, names = None, self._not_spared(self.world.monsters(self.nav_zone))
         lowest = min([m.level for m in me.party.values() if m.level] or [me.level])
         mob = self._pick_prey(now, names, top=lowest + (ASKED_ABOVE if self.wanted else ABOVE_LOWEST), asked=bool(self.wanted))
         if not mob:
@@ -424,13 +445,22 @@ class Roles:
                 self.talking_to[sender] = now
                 self._tell(now, sender, *said, channel)
             return True
+        if NO.match(text) and now - self.told_to_pull < TAKES_BACK:
+            order = "stop"
+        if self._told_to_spare(now, channel, sender, text):
+            return True
         only = None if order else self._only_monsters(sender, text)
         if only:
             order = ("pull", only)
         if not order:
             return False
+        if order == "brings":
+            # It comes to them: nobody else runs out meanwhile, and there is nothing to say
+            self.next_pull, self.asked_to_pull = max(self.next_pull, now + 20), False
+            log.info("%s brings one", sender)
+            return True
         if order == "stop":
-            self.no_pull = True
+            self.no_pull, self.asked_to_pull, self.told_to_pull = True, False, -9999.0
             if self.pull and self.pull["stage"] == "go":
                 self._pull_over(now, f"{sender} said so")
             words = ("OK, no more pulling until you say so.", ("pull",))
@@ -443,16 +473,25 @@ class Roles:
             self._stay_with_person(now, ("rest", "hunt", "stay"))       # here, not somewhere else
             if self.task and self.task["kind"] in ("stay", "rest"):
                 self._new_task(None)
-            self.no_pull, self.ready_until, self.next_pull, self.asked_to_pull = False, now + 30, 0.0, True
+            self.no_pull, self.ready_until, self.next_pull, self.asked_to_pull, self.told_to_pull = False, now + 30, 0.0, True, now
             self.claims = {r: n for r, n in self.claims.items() if r != "puller" or n != sender}
             who = self._roles()["puller"]
-            words = (f"OK, {who} pulls{' ' + self._in_words() if self.wanted else ''} now.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))
+            down = self._people_down()
+            if down:
+                words = (f"Not while {down[0].name} is knocked out. {who or 'Someone'} pulls once {down[0].name} is up again.", None)
+            else:
+                words = (f"OK, {who} pulls{' ' + self._in_words() if self.wanted else ''} now.", (who, "pull")) if who else ("None of us can pull right now.", ("pull",))
         else:
             role, who = order[1], sender if order[0] == "take" else order[2]
             self._claim(who, role)
+            what = ""
             if role == "puller":
                 self.no_pull = False
-            words = (f"OK, you're the {role}. {self._roles_said()}." if who == sender else f"OK, {who} is the {role} now. {self._roles_said()}.", (role,))
+                kinds = [k for k in wanted_in(text) if self.nav_zone and matching(self.world.monsters(self.nav_zone), k, self.world.kinds(self.nav_zone))]
+                if kinds and who != sender:
+                    self._want(" and ".join(kinds))
+                    what = f" and goes for {self._in_words()}"
+            words = (f"OK, you're the {role}. {self._roles_said()}." if who == sender else f"OK, {who} is the {role} now{what}. {self._roles_said()}.", (role,))
         log.info("%s about the roles: %s", sender, order)
         if self._speaks_first(text):
             self.talking_to[sender] = now
@@ -468,8 +507,37 @@ class Roles:
         if what:
             names, kinds = self.world.monsters(self.nav_zone) if self.nav_zone else {}, self.world.kinds(self.nav_zone) if self.nav_zone else {}
             what = " and ".join([part for part in AND.split(what) if matching(names, part, kinds)]) or what
+        if what and self.spared and not self._not_spared(matching(self.world.monsters(self.nav_zone), what, self.world.kinds(self.nav_zone)) if self.nav_zone else {}):
+            self.spared = None          # they changed their mind
         self.wanted, self.missed = what, ("", 0.0)
         self.skip.clear()               # what was too strong to choose by itself can be fine now
+
+    def _not_spared(self, names):
+        """`names` without the kinds they should leave alone."""
+        spared = matching(names, self.spared, self.world.kinds(self.nav_zone)) if self.spared else ()
+        return {i: n for i, n in names.items() if i not in spared} if spared else names
+
+    def _told_to_spare(self, now, channel, sender, text):
+        """"Avoid the goblins", "no gobs": those aren't pulled any more. True if that is all they said."""
+        found = wanted_in(text, SPARE) if self.nav_zone and "?" not in text and len(text.split()) <= 12 else ()
+        names, kinds = (self.world.monsters(self.nav_zone), self.world.kinds(self.nav_zone)) if found else ({}, {})
+        kinds = [k for k in found if matching(names, k, kinds)]
+        if not kinds:
+            return False
+        more = {k for k in (self.spared or "").split(" and ") if k} | set(kinds)
+        self.spared = " and ".join(sorted(more))
+        mob = self.pull and self.pull["stage"] == "go" and self.pull["id"]
+        if mob and mob not in self._not_spared(names):
+            self._pull_over(now, f"{sender} said to leave it alone")
+        if self.wanted and not self._not_spared(matching(names, self.wanted, self.world.kinds(self.nav_zone))):
+            self.wanted = None
+        log.info("%s says to leave alone: %s", sender, self.spared)
+        if order_of(SPARE.sub(" ", text), [n for n in self.c["ai_names"] if n in [m.name for m in self.me.party.values()]]):
+            return False                # "den pulls lizards, no goblins": the rest is an order too
+        if self._speaks_first(text):
+            self.talking_to[sender] = now
+            self._tell(now, sender, f"OK, we leave the {self.spared} alone. If one attacks us, we fight it.", None, channel)
+        return True
 
     def _in_words(self):
         one = " and " not in self.wanted and not self.wanted.endswith("s")
@@ -593,5 +661,5 @@ class Roles:
 
     def _forget_roles(self):
         """What a person arranged is over when they are gone."""
-        if (self.claims or self.no_pull or self.camp or self.wanted) and not any(m.name not in self.c["ai_names"] for m in self.me.party_others):
-            self.claims, self.no_pull, self.camp, self.wanted = {}, False, None, None
+        if (self.claims or self.no_pull or self.camp or self.wanted or self.spared) and not any(m.name not in self.c["ai_names"] for m in self.me.party_others):
+            self.claims, self.no_pull, self.camp, self.wanted, self.spared = {}, False, None, None, None

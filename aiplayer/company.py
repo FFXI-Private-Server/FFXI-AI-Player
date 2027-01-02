@@ -6,6 +6,7 @@ What net.py forbids stays forbidden: a person can't talk it into giving anything
 import logging
 import random
 import re
+import time
 
 from .shopping import Trip
 
@@ -14,11 +15,15 @@ OTHERS = r"(the |your |all |all of )*(others?|other (ai\w*|players?|group|party|
 BRING = re.compile(rf"\b(have|get|bring|ask|tell|invite|let|can|could|call)\b.{{0,12}}\b{OTHERS}\b.{{0,30}}\b(join|come|over|here|with us|along|to us)\b|\binvite {OTHERS}\b|\b(bring|get|call) {OTHERS}\W*$", re.I)
 
 
+MOVE_ON = 60
+
+
 class Company:
     """The part of Player that does what the person it plays with says."""
 
     task = None                         # {"kind": "hunt", "rest" or "stay", "zone", "there"}
     prey = None                         # (monster, until, who said so): to attack once it sees one
+    moving_on = 0.0                     # until then it only rests if it is badly hurt: a person said to follow
     solo = None                         # shopping by itself, because they said so
 
     def _with(self, name):
@@ -141,9 +146,16 @@ class Company:
         if wants == "shop":
             return self._shop_for_person(now)
         self._new_task(None)
+        self._move_on(sender)
         if wants in ("nm", "mission"):
             return f"OK, I'm in! Lead the way{' to the NM' if wants == 'nm' else ''} and I'll fight with you.", None
         return "OK, I'm coming with you.", None
+
+    def _move_on(self, whom):
+        """They want to go: up from the ground, unless it is badly hurt, and after that person."""
+        self.rest_until, self.moving_on = 0.0, time.monotonic() + MOVE_ON
+        if self.helping:
+            self.following = next((m.id for m in self.me.party_others if m.name == whom), self.following)
 
     def _shop_for_person(self, now):
         me, sold = self.me, self.shops["sold"]
@@ -170,7 +182,7 @@ class Company:
         """The shop for the next thing on the list, or any shop to sell to first."""
         trip = self.solo
         left = [i for i in trip.plan[self.name] if i not in self.me.items.values() and self.shops["scrolls"].get(i) not in self.me.spells]
-        keys = [self._best_shop(i) for i in left] or ([] if trip.visited else [s["key"] for s in self.shops["shops"] if s["zone"]])
+        keys = [self._best_shop(i) for i in left] or ([] if trip.visited else [s["key"] for s in self.shops["shops"] if s["zone"] and not s.get("far")])
         trip.stop = next((s for k in keys if k not in trip.visited for s in self.shops["shops"] if s["key"] == k), None)
         trip.stop = trip.stop and self._place_of(trip.stop)
         trip.stop_since, trip.done = 0.0, set()

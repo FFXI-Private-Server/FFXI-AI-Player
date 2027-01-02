@@ -30,7 +30,7 @@ VOTE_TIME = 90
 MAX_STOPS = 8
 WORTH_A_TRIP, WORTH_SAVING = 4, 8
 MOST_TO_SAVE = 3000
-SPELL_WORTH = {"heal": 10, "nuke": 8, "regen": 8, "guard all": 7, "guard": 6, "sleep": 6, "drain": 5}      # 4 for the others
+SPELL_WORTH = {"heal": 10, "raise": 9, "nuke": 8, "regen": 8, "guard all": 7, "guard": 6, "sleep": 6, "drain": 5}      # 4 for the others
 # The reason comes first, so that the vote follows from it
 VOTE = {"type": "object", "required": ["say", "vote"], "properties": {"say": {"type": "string"}, "vote": {"type": "string", "enum": ["yes", "no"]}}}
 
@@ -516,7 +516,7 @@ class Shopping:
                 continue
             buyers = sum(any(self._best_shop(i) == s["key"] for i in wanted) for wanted in lists)
             s = self._place_of(s) if buyers else s
-            if s and s["zone"] and (buyers or selling):
+            if s and s["zone"] and (buyers or selling and not s.get("far")):
                 near = s["zone"] == self.nav_zone
                 scored.append((near, buyers, -distance(s["pos"], self.me.pos) if near else 0, s["key"], s))
         return max(scored, key=lambda x: x[:4])[4] if scored else None
@@ -725,7 +725,7 @@ def cheapest(shops):
 
 def load(data, zones):
     """catalogue.json for the shops in these zones, with number keys and a price for everything sold somewhere."""
-    data["shops"] = [s for s in data["shops"] if s["zone"] in zones]
+    data["shops"] = [s for s in data["shops"] if s["zone"] in zones or s.get("far")]
     for part in ("spells", "scrolls", "gear", "sell", "names", "auction", "stack", "all_names", "bids"):
         data[part] = {int(k): v for k, v in data[part].items()}
     for s in data["spells"].values():

@@ -56,7 +56,9 @@ class Orders:
                 self.no_pull = True     # they stay at the camp already
                 words = "OK, holding at the camp. No pulls until you say so.", ("camp",)
             else:
-                words = self._do_as_told(now, what, None, sender) if self.helping else self._guest_says(now, what, None, sender)
+                # "follow Skylett" can come from someone else
+                whom = next((m.name for m in me.party_others if m.name and m.name not in ai and mentions(text, m.name) and (self.helping or self._guest(m.name))), sender)
+                words = self._do_as_told(now, what, None, whom) if self.helping else self._guest_says(now, what, None, whom)
         log.info("%s says: %s", sender, what)
         if words and self._speaks_first(text):
             self.talking_to[sender] = now

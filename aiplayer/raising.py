@@ -3,19 +3,26 @@
 People come first, and the fight is finished before anyone starts on it: the spell takes 15 seconds.
 """
 import logging
+import re
 import struct
 
+from .names import mentions
 from .nav import distance
 
 log = logging.getLogger("raising")
 RAISE, MP, CAST, RECAST, REACH = 12, 150, 15, 60, 18
-LEVELS = {3: 25, 5: 38}         # white mage, red mage
+RAISES = {140: {3: 70}, 13: {3: 56}, RAISE: {3: 25, 5: 38}}     # Raise III, II and I, the best first: spell -> {job: level}. All cost the same
+LEVELS = RAISES[RAISE]          # white mage, red mage
 PEOPLE_WITH_IT = {3: 25, 5: 38, 7: 50, 20: 35}
-SEARCH = 60                     # yalms it walks to someone
+SEARCH, SEARCH_PEOPLE = 60, 200     # yalms it walks to someone
 AGAIN = 40                      # seconds until it tries the same one once more, if they are still down
 WAIT_FOR_RAISER, WAIT_NEAR_PEOPLE = 240, 90
 LOOK_AROUND = 40                # seconds an offered raise is left lying while monsters attack the party
-KNEELING, FIGHTING = 33, 1
+KNEELING, FIGHTING, TELL = 33, 1, 3
+ASKS = re.compile(r"\b(raise|rais|riase|rez+|res+|resurrect|revive)\b", re.I)
+NOT_THE_SPELL = re.compile(r"\b(thanks?|thx|ty|tyvm|thank you|nice|great)\b|\b(raise|res+)\b.{0,12}\b(levels?|skills?|rank|flag|price|fame|cap|hp|mp)\b", re.I)
+NOT_NOW = re.compile(r"\b(don'?t|do not|no|not|stop|wait with|hold)\b.{0,12}\b(raise|rez+|res+)\b", re.I)
+LEAVE_LYING = 120               # seconds
 
 
 class Raising:
@@ -26,9 +33,79 @@ class Raising:
     raise_until = (None, 0.0)   # (whom it is raising, until when)
     raised = {}                 # who -> when it may try again
 
-    def _knows_raise(self):
+    def _best_raise(self):
+        """The strongest one it can cast at its level, or None."""
         me = self.me
-        return RAISE in me.spells and me.level >= LEVELS.get(me.job, 99) and me.mp_max * 0.9 > MP
+        return next((spell for spell, jobs in RAISES.items() if spell in me.spells and me.level >= jobs.get(me.job, 99)), None)
+
+    def _knows_raise(self):
+        return self._best_raise() is not None and self.me.mp_max * 0.9 > MP
+
+    # ---- asked for ----
+
+    def _people_down(self):
+        """People in the party who lie knocked out in this zone."""
+        me = self.me
+        return [m for m in me.party_others if m.hpp == 0 and m.name and m.name not in self.c["ai_names"] and m.zone in (0, me.zone)
+                and not (m.id in me.entities and me.entities[m.id].hpp > 0)]
+
+    def _who_raises(self):
+        """Of the AI players of its group in this party and zone: who would do it."""
+        me = self.me
+        able = [p for p in self.everyone if p.me and not p.me.dead and p.me.zone == me.zone and (p is self or p.me.id in me.party) and p._knows_raise()]
+        return min(able, key=lambda p: (p.me.mp < MP, p.name), default=None)
+
+    def _why_no_raise(self):
+        """The truth, in words, when nobody in the party can."""
+        me = self.me
+        mages = [(m.level, m.name) for m in me.party.values() if m.job == 3 and m.level and m.name]
+        if not mages:
+            return "None of us can raise: we have no white mage with us."
+        level, name = max(mages)
+        if level < LEVELS[3]:
+            return f"None of us can raise yet: {name} is level {level}, and Raise is a level {LEVELS[3]} spell."
+        return f"None of us can raise: {name} doesn't have the Raise spell."
+
+    def _hears_raise(self, now, channel, sender, text):
+        """Somebody asks for a raise. True if it was about that. The answer is never left to the model: it would promise anything."""
+        me = self.me
+        if not ASKS.search(text) or NOT_THE_SPELL.search(text) or len(text.split()) > 20:
+            return False
+        ours = [m for m in me.party_others if m.name]
+        if self.heals or self.sells or not ours or sender not in [m.name for m in ours] and not (channel == TELL and self._is_owner(sender)):
+            return False
+        down = [m for m in ours if m.hpp == 0]
+        who = next((m for m in down if mentions(text, m.name)), None) or next((m for m in down if m.name == sender), None) or next(iter(self._people_down()), None) or next(iter(down), None)
+        if who and NOT_NOW.search(text) and "?" not in text:
+            self.raised = self.raised | {who.id: now + LEAVE_LYING}
+            return self._about_raise(now, channel, sender, f"OK, no raise for {who.name} until you ask again.", self._speaks_first(""))
+        able = self._who_raises()
+        if who and able and able.raise_until[1] < now:
+            able.raised = {k: t for k, t in able.raised.items() if k != who.id}     # they ask: right away, not in a while
+        log.info("%s asks for a raise%s: %s", sender, f" for {who.name}" if who else "", able.name if able else "nobody can")
+        if not able:
+            # In another program there may be a mage who can, and who answers for itself
+            others = any(m.name in self.c["ai_names"] and m.level >= LEVELS.get(m.job, 99) and m.id not in [p.me.id for p in self.everyone if p.me] for m in ours)
+            if others and channel != TELL:
+                return True
+            more = f" If nobody comes by, go back to your home point, and we'll wait for you{'' if who.name == sender else ' both'}." if who else ""
+            return self._about_raise(now, channel, sender, self._why_no_raise() + more, self._speaks_first(""))
+        mine = able is self
+        if not who:
+            words = f"{'I' if mine else able.name} can raise, but nobody in our party is down right now."
+        elif mine and self.raise_until[0] == who.id and self.raise_until[1] > now:
+            words = f"I'm casting it on {who.name} right now."
+        elif able.me.mp < MP:
+            words = f"{'I need' if mine else able.name + ' needs'} {MP} mp for it and {'have' if mine else 'has'} {able.me.mp}. Resting first, then {who.name} gets the raise."
+        else:
+            words = f"{'I' if mine else able.name} will raise {who.name} as soon as nothing is attacking us."
+        return self._about_raise(now, channel, sender, words, mine or channel == TELL)
+
+    def _about_raise(self, now, channel, sender, words, speaks):
+        if speaks or channel == TELL:
+            self.talking_to[sender] = now
+            self._tell(now, sender, words, None, channel)
+        return True
 
     # ---- knocked out ----
 
@@ -73,7 +150,7 @@ class Raising:
 
     def _raise(self, now, entity):
         self._face(entity.pos)
-        self.action(0x03, entity, RAISE)
+        self.action(0x03, entity, self._best_raise())
         self.casting_until, self.path, self.last_cast = now + CAST + 1.5, [], now
         self.recast[RAISE] = now + CAST + RECAST
         self.raised = {k: t for k, t in self.raised.items() if t > now} | {entity.id: now + CAST + AGAIN}
@@ -85,11 +162,16 @@ class Raising:
         if not self._knows_raise():
             return False
         begun = {p.raise_until[0] for p in self.everyone if p is not self and p.raise_until[1] > now}
-        down = [(m.name in self.c["ai_names"], distance(e.pos, me.pos), m, e) for m in me.party_others if m.hpp == 0 and (e := me.entities.get(m.id)) and e.hpp == 0]
-        down = [d for d in down if d[1] < SEARCH and d[2].id not in begun and now >= self.raised.get(d[2].id, 0)]
+        down = []
+        for m in me.party_others:
+            e, ai = me.entities.get(m.id), m.name in self.c["ai_names"]
+            at = e.pos if e else m.pos if m.zone in (0, me.zone) else None      # out of sight: where the map shows them
+            if m.hpp == 0 and at and not (e and e.hpp) and (away := distance(at, me.pos)) < (SEARCH if ai else SEARCH_PEOPLE):
+                down.append((ai, away, m, e, at))
+        down = [d for d in down if d[2].id not in begun and now >= self.raised.get(d[2].id, 0)]
         if not down or now < self.recast.get(RAISE, 0):
             return False
-        _, away, member, entity = min(down, key=lambda d: d[:2])
+        _, away, member, entity, at = min(down, key=lambda d: d[:2])
         if me.mp < MP:
             if not self.resting:
                 self.resting, self.path, self.last_attack = True, [], 0.0
@@ -101,8 +183,8 @@ class Raising:
                 self.next_sit = now + 1
                 self.send(0x0E8, struct.pack("<I", 2))
             return True
-        if away > REACH:
-            if self.bound or not self.path and not self._go(entity.pos):
+        if away > REACH or not entity:
+            if self.bound or not self.path and not self._go(at):
                 self.raised = self.raised | {member.id: now + AGAIN}
                 return False
             self._walk(dt, stop=REACH - 3)

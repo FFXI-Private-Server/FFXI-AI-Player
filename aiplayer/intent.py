@@ -64,6 +64,7 @@ STATS = re.compile(r"\b(gil|money|rich|poor|gear|wear\w*|equip\w*|weapon|armou?r
 # In this game "rest" is what /heal does: kneel down and recover. A break is in town.
 REST = re.compile(r"\brest(ing)?\b(?! of\b)|\bheal up\b|/heal\b|\bsit (down|and)\b|\bkneel\b|\b(get|recover|regen|need|low on|out of|no) (some |my |more |our )?(mp|mana)\b", re.I)
 TOWN = re.compile(r"\b(town|city|break|home|inn|afk|brb|windurst|windy|bastok|sandy|san d'?oria|jeuno|mog ?house)\b", re.I)
+LATER = re.compile(r"\b(when|once|after|later)\b", re.I)
 NO_REST = re.compile(r"\b(don'?t|do not|stop|no need to|no more|enough|done|quit) (the )?rest(ing)?\b|\bget up\b|\bstand up\b", re.I)
 
 
@@ -71,7 +72,7 @@ def about_rest(text):
     """"rest" if a person says to kneel and heal, "up" if that is over, else None."""
     if NO_REST.search(text):
         return "up"
-    if len(text.split()) > 9 or TOWN.search(text) or "?" in text and not re.search(r"\b(can|could|shall|should) we\b", text, re.I):
+    if len(text.split()) > 9 or TOWN.search(text) or LATER.search(text) or "?" in text and not re.search(r"\b(can|could|shall|should) we\b", text, re.I):
         return None
     return "rest" if REST.search(text) else None
 

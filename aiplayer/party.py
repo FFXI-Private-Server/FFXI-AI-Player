@@ -249,7 +249,13 @@ class Partying:
                     self.leave_at = now + 6
                     h["alone"] = now
                 h["alone"] = None if people else h["alone"] or now
-                if h["alone"] and now - h["alone"] > 20:
+                if people:
+                    h["net"] = self.net
+                dropped = h.get("net") not in (None, self.net)      # it lost the connection, and with that its place in the party
+                if dropped and h["alone"] and now - h["alone"] > 5 and not h.get("asked"):
+                    h["asked"] = True
+                    self._tell(now, h["name"], "Sorry, I lost the connection and dropped out of your party. Invite me again and I'm back with you.", None)
+                if h["alone"] and now - h["alone"] > (WAIT_FOR_INVITE if dropped else 20):
                     log.info("done helping %s", h["name"])
                     self.send(0x06F, bytes(4))      # even when alone: a party of one would block the others' invites
                     self.helping = self.following = self.task = self.solo = None

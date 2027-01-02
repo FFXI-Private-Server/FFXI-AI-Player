@@ -4,6 +4,7 @@ from types import SimpleNamespace as NS
 
 from aiplayer.intent import about_rest
 from aiplayer.nav import distance
+from aiplayer.raising import Raising
 from aiplayer.roles import BLM, ENGAGED, MNK, RDM, THF, WAR, WHM, Roles, assign, matching, order_of
 from aiplayer.state import Entity, Member
 
@@ -86,6 +87,7 @@ class P(Roles):
         self.nav = NS(walk=lambda a, b: [a, b])
         self.world = NS(hunters=lambda z: {}, monsters=lambda z: {900: "Bee"}, kinds=lambda z: {900: "bee"}, title=str.title)
         self.acted, self.sent, self.outbox = [], [], []
+    _people_down = Raising._people_down
     def _alone(self): return False
     def _monster(self, id): return "Bee"
     def _attacked(self, now, actor, target): self.foe_on[actor] = target

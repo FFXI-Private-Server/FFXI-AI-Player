@@ -491,6 +491,10 @@ class Guests:
             crew.order = {"kind": kind, "zone": None, "who": g["id"], "until": now + ORDER_LASTS}
             crew.trip = crew.activity = None
             leader.path, leader.exit = [], None
+            if kind == "follow":
+                for p in crew.players:
+                    if p.me:
+                        p._move_on(sender)
             log.info("%s says: %s", sender, kind)
             return ("OK, we'll wait right here.", None) if kind == "stay" else ("OK, we're following you.", ("following you",))
         if wants == "level" and leader.nav_zone and self.world.monsters(leader.nav_zone):

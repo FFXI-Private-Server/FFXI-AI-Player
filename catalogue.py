@@ -23,8 +23,10 @@ SPELLS = {"heal": ["cure", "cure_ii", "cure_iii"],
           "nuke": ["stone", "water", "aero", "fire", "blizzard", "thunder", "stone_ii", "water_ii"],
           "weaken": ["dia", "paralyze", "slow", "blind", "poison", "bio"],
           # What aiplayer/training.py uses
-          "banish": ["banish"], "drain": ["drain", "aspir"], "sleep": ["sleep"], "regen": ["regen"],
+          "banish": ["banish"], "drain": ["drain", "aspir"], "sleep": ["sleep"], "regen": ["regen"], "raise": ["raise", "raise_ii", "raise_iii"],
           "guard": ["protect", "shell"], "guard all": ["protectra", "shellra"], "enchant": ["enthunder", "enstone"]}
+# Shops further away, for the one thing that is worth the trip: zone, folder, shopkeeper, items
+FAR_SHOPS = [("selbina", "Selbina", "Quelpia", ["SCROLL_OF_RAISE"])]
 JOBS = {"war": 1, "mnk": 2, "whm": 3, "blm": 4, "rdm": 5, "thf": 6}
 MAX_LEVEL = 50
 ONLY_RACE = 276                 # item mod: only some races can wear it
@@ -143,6 +145,10 @@ def main():
                 if stock:
                     out["shops"].append(dict(key=f"{path.stem}{n or ''}", name=path.stem.replace("_", " "), npc=int(where[1]), zone=slug,
                                              pos=[float(v) for v in where[2].split(",")[:3]], menu=MENUS.get(path.stem, [None])[n], stock=stock))
+    for slug, folder, npc, items in FAR_SHOPS:
+        prices = {m[1]: int(m[2]) for m in STOCK.finditer((SERVER / f"scripts/zones/{folder}/npcs/{npc}.lua").read_text())}
+        number, pos = standing(slug, npc)[0]
+        out["shops"].append(dict(key=npc, name=npc, npc=number, zone=slug, pos=pos, menu=None, far=True, stock={ids[i]: prices[i] for i in items}))
     (HERE / "catalogue.json").write_text(json.dumps(out, separators=(",", ":")))
     print(f"{len(out['shops'])} shops, {len(out['gear'])} pieces of gear, {len(out['spells'])} spells")
 
